@@ -51,6 +51,10 @@ button {
   background: #15803d;
 }
 
+.data {
+  background: #b45309;
+}
+
 button:disabled {
   opacity: 0.5;
 }
@@ -90,16 +94,20 @@ pre {
 
 <button
   class="get"
-  id="getButton"
   onclick="testAPI('GET')">
   GET通信テスト
 </button>
 
 <button
   class="post"
-  id="postButton"
   onclick="testAPI('POST')">
   POST通信テスト
+</button>
+
+<button
+  class="data"
+  onclick="testAPI('DATA')">
+  管理データ取得
 </button>
 
 <div id="status">通信待機中</div>
@@ -107,7 +115,7 @@ pre {
 <pre id="result">未取得</pre>
 
 <div id="version">
-  API Test Ver.0.2
+  API Test Ver.0.3
 </div>
 
 </main>
@@ -119,7 +127,7 @@ const API_URL =
 
 let busy = false;
 
-async function testAPI(method) {
+async function testAPI(mode) {
 
   if (busy) {
     return;
@@ -127,11 +135,8 @@ async function testAPI(method) {
 
   busy = true;
 
-  const getButton =
-    document.getElementById('getButton');
-
-  const postButton =
-    document.getElementById('postButton');
+  const buttons =
+    document.querySelectorAll('button');
 
   const status =
     document.getElementById('status');
@@ -139,10 +144,11 @@ async function testAPI(method) {
   const result =
     document.getElementById('result');
 
-  getButton.disabled = true;
-  postButton.disabled = true;
+  buttons.forEach(button => {
+    button.disabled = true;
+  });
 
-  status.textContent = method + '通信中...';
+  status.textContent = '通信中...';
   status.style.color = '#facc15';
 
   result.textContent = '応答待機中...';
@@ -167,7 +173,9 @@ async function testAPI(method) {
 
     const options = {
 
-      method: method,
+      method: mode === 'GET'
+        ? 'GET'
+        : 'POST',
 
       redirect: 'follow',
 
@@ -179,7 +187,7 @@ async function testAPI(method) {
 
     let requestId = '';
 
-    if (method === 'GET') {
+    if (mode === 'GET') {
 
       url.searchParams.set(
         'api',
@@ -191,12 +199,17 @@ async function testAPI(method) {
       requestId = crypto.randomUUID();
 
       options.headers = {
-        'Content-Type': 'text/plain;charset=UTF-8'
+
+        'Content-Type':
+          'text/plain;charset=UTF-8'
+
       };
 
       options.body = JSON.stringify({
 
-        action: 'postTest',
+        action: mode === 'DATA'
+          ? 'getManagementData'
+          : 'postTest',
 
         requestId: requestId
 
@@ -228,10 +241,21 @@ async function testAPI(method) {
 
     }
 
-    if (data.version !== '0.2') {
+    if (data.version !== '0.3') {
 
       throw new Error(
         'APIバージョンが一致しません'
+      );
+
+    }
+
+    if (
+      mode !== 'GET' &&
+      data.requestId !== requestId
+    ) {
+
+      throw new Error(
+        '通信識別番号が一致しません'
       );
 
     }
@@ -240,7 +264,7 @@ async function testAPI(method) {
       ((performance.now() - start) / 1000)
         .toFixed(2);
 
-    if (method === 'GET') {
+    if (mode === 'GET') {
 
       result.textContent =
 
@@ -254,15 +278,7 @@ async function testAPI(method) {
 
         '通信時間：' + elapsed + '秒';
 
-    } else {
-
-      if (data.requestId !== requestId) {
-
-        throw new Error(
-          '通信識別番号が一致しません'
-        );
-
-      }
+    } else if (mode === 'POST') {
 
       if (
         data.testOnly !== true ||
@@ -291,17 +307,63 @@ async function testAPI(method) {
 
         '通信時間：' + elapsed + '秒';
 
+    } else {
+
+      if (
+        !Array.isArray(data.cylinders) ||
+        !Array.isArray(data.workers) ||
+        !Array.isArray(data.history)
+      ) {
+
+        throw new Error(
+          '取得データの形式が正しくありません'
+        );
+
+      }
+
+      if (data.written !== false) {
+
+        throw new Error(
+          '書き込み状態が正しくありません'
+        );
+
+      }
+
+      const activeCount =
+        data.history.filter(
+          item => item.active === true
+        ).length;
+
+      result.textContent =
+
+        'APIバージョン：' + data.version + '\n' +
+
+        '容器マスター：' + data.cylinders.length + '本\n' +
+
+        '担当者マスター：' + data.workers.length + '名\n' +
+
+        '移動履歴：' + data.history.length + '件\n' +
+
+        '未終了履歴：' + activeCount + '件\n' +
+
+        '識別番号照合：正常\n' +
+
+        '実データ書き込み：なし\n' +
+
+        '通信時間：' + elapsed + '秒';
+
     }
 
     status.textContent =
-      method + '通信成功';
+      mode === 'DATA'
+        ? '管理データ取得成功'
+        : mode + '通信成功';
 
     status.style.color = '#4ade80';
 
   } catch (error) {
 
-    status.textContent =
-      method + '通信失敗';
+    status.textContent = '通信失敗';
 
     status.style.color = '#ff5555';
 
@@ -319,9 +381,9 @@ async function testAPI(method) {
 
     busy = false;
 
-    getButton.disabled = false;
-
-    postButton.disabled = false;
+    buttons.forEach(button => {
+      button.disabled = false;
+    });
 
   }
 
