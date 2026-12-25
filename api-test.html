@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ja" translate="no">
+<head>
+<meta charset="UTF-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Management API 通信テスト</title>
+
+<style>
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 20px;
+  background: #121212;
+  color: white;
+  font-family: sans-serif;
+}
+
+main {
+  max-width: 500px;
+  margin: auto;
+}
+
+h1 {
+  font-size: 24px;
+  text-align: center;
+}
+
+button {
+  width: 100%;
+  padding: 22px;
+  border: none;
+  border-radius: 12px;
+  background: #2563eb;
+  color: white;
+  font-size: 22px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+#status {
+  margin: 20px 0;
+  text-align: center;
+  font-weight: bold;
+  color: #facc15;
+}
+
+pre {
+  padding: 16px;
+  background: #222;
+  border: 1px solid #555;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+#version {
+  text-align: center;
+  color: #888;
+  font-size: 12px;
+}
+
+</style>
+</head>
+
+<body>
+
+<main>
+
+<h1>API通信テスト</h1>
+
+<button id="testButton" onclick="testAPI()">
+  通信テスト開始
+</button>
+
+<div id="status">通信待機中</div>
+
+<pre id="result">未取得</pre>
+
+<div id="version">
+  API Test Ver.0.1
+</div>
+
+</main>
+
+<script>
+
+const API_URL =
+  'https://script.google.com/macros/s/AKfycbz1vmqgVeT3B92uKN8lLrvF2YZ6egp_fKx7G7EAR4Hp9-bg6HrQSrC1SD1Yrhs8XLTk/exec';
+
+async function testAPI() {
+
+  const button =
+    document.getElementById('testButton');
+
+  const status =
+    document.getElementById('status');
+
+  const result =
+    document.getElementById('result');
+
+  button.disabled = true;
+
+  status.textContent = '通信中...';
+  status.style.color = '#facc15';
+
+  result.textContent = 'データ取得中...';
+
+  const start = performance.now();
+
+  const controller = new AbortController();
+
+  const timeout = setTimeout(
+    () => controller.abort(),
+    30000
+  );
+
+  try {
+
+    const url = new URL(API_URL);
+
+    url.searchParams.set(
+      'api',
+      'managementTest'
+    );
+
+    url.searchParams.set(
+      '_',
+      Date.now().toString()
+    );
+
+    const response = await fetch(
+      url.toString(),
+      {
+        method: 'GET',
+        redirect: 'follow',
+        credentials: 'omit',
+        signal: controller.signal
+      }
+    );
+
+    if (!response.ok) {
+
+      throw new Error(
+        'HTTPエラー：' + response.status
+      );
+
+    }
+
+    const data = await response.json();
+
+    if (data.success !== true) {
+
+      throw new Error(
+        'API応答が正常ではありません'
+      );
+
+    }
+
+    const elapsed =
+      ((performance.now() - start) / 1000)
+        .toFixed(2);
+
+    status.textContent = '通信成功';
+    status.style.color = '#4ade80';
+
+    result.textContent =
+      'APIバージョン：' + data.version + '\n' +
+      '容器マスター：' + data.cylinderCount + '本\n' +
+      '担当者マスター：' + data.workerCount + '名\n' +
+      '移動履歴：' + data.historyCount + '件\n' +
+      '通信時間：' + elapsed + '秒';
+
+  } catch (error) {
+
+    status.textContent = '通信失敗';
+    status.style.color = '#ff5555';
+
+    result.textContent =
+      error.name === 'AbortError'
+      ? '通信タイムアウト（30秒）'
+      : error.name + '：' + error.message;
+
+  } finally {
+
+    clearTimeout(timeout);
+
+    button.disabled = false;
+
+  }
+
+}
+
+</script>
+
+</body>
+</html>
