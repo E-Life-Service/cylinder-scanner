@@ -34,13 +34,21 @@ h1 {
 button {
   width: 100%;
   padding: 22px;
+  margin-bottom: 16px;
   border: none;
   border-radius: 12px;
-  background: #2563eb;
   color: white;
   font-size: 22px;
   font-weight: bold;
   cursor: pointer;
+}
+
+.get {
+  background: #2563eb;
+}
+
+.post {
+  background: #15803d;
 }
 
 button:disabled {
@@ -80,8 +88,18 @@ pre {
 
 <h1>API通信テスト</h1>
 
-<button id="testButton" onclick="testAPI()">
-  通信テスト開始
+<button
+  class="get"
+  id="getButton"
+  onclick="testAPI('GET')">
+  GET通信テスト
+</button>
+
+<button
+  class="post"
+  id="postButton"
+  onclick="testAPI('POST')">
+  POST通信テスト
 </button>
 
 <div id="status">通信待機中</div>
@@ -89,7 +107,7 @@ pre {
 <pre id="result">未取得</pre>
 
 <div id="version">
-  API Test Ver.0.1
+  API Test Ver.0.2
 </div>
 
 </main>
@@ -99,10 +117,21 @@ pre {
 const API_URL =
   'https://script.google.com/macros/s/AKfycbz1vmqgVeT3B92uKN8lLrvF2YZ6egp_fKx7G7EAR4Hp9-bg6HrQSrC1SD1Yrhs8XLTk/exec';
 
-async function testAPI() {
+let busy = false;
 
-  const button =
-    document.getElementById('testButton');
+async function testAPI(method) {
+
+  if (busy) {
+    return;
+  }
+
+  busy = true;
+
+  const getButton =
+    document.getElementById('getButton');
+
+  const postButton =
+    document.getElementById('postButton');
 
   const status =
     document.getElementById('status');
@@ -110,12 +139,13 @@ async function testAPI() {
   const result =
     document.getElementById('result');
 
-  button.disabled = true;
+  getButton.disabled = true;
+  postButton.disabled = true;
 
-  status.textContent = '通信中...';
+  status.textContent = method + '通信中...';
   status.style.color = '#facc15';
 
-  result.textContent = 'データ取得中...';
+  result.textContent = '応答待機中...';
 
   const start = performance.now();
 
@@ -131,23 +161,52 @@ async function testAPI() {
     const url = new URL(API_URL);
 
     url.searchParams.set(
-      'api',
-      'managementTest'
-    );
-
-    url.searchParams.set(
       '_',
       Date.now().toString()
     );
 
+    const options = {
+
+      method: method,
+
+      redirect: 'follow',
+
+      credentials: 'omit',
+
+      signal: controller.signal
+
+    };
+
+    let requestId = '';
+
+    if (method === 'GET') {
+
+      url.searchParams.set(
+        'api',
+        'managementTest'
+      );
+
+    } else {
+
+      requestId = crypto.randomUUID();
+
+      options.headers = {
+        'Content-Type': 'text/plain;charset=UTF-8'
+      };
+
+      options.body = JSON.stringify({
+
+        action: 'postTest',
+
+        requestId: requestId
+
+      });
+
+    }
+
     const response = await fetch(
       url.toString(),
-      {
-        method: 'GET',
-        redirect: 'follow',
-        credentials: 'omit',
-        signal: controller.signal
-      }
+      options
     );
 
     if (!response.ok) {
@@ -163,7 +222,16 @@ async function testAPI() {
     if (data.success !== true) {
 
       throw new Error(
+        data.message ||
         'API応答が正常ではありません'
+      );
+
+    }
+
+    if (data.version !== '0.2') {
+
+      throw new Error(
+        'APIバージョンが一致しません'
       );
 
     }
@@ -172,35 +240,97 @@ async function testAPI() {
       ((performance.now() - start) / 1000)
         .toFixed(2);
 
-    status.textContent = '通信成功';
-    status.style.color = '#4ade80';
+    if (method === 'GET') {
 
-    result.textContent =
-      'APIバージョン：' + data.version + '\n' +
-      '容器マスター：' + data.cylinderCount + '本\n' +
-      '担当者マスター：' + data.workerCount + '名\n' +
-      '移動履歴：' + data.historyCount + '件\n' +
-      '通信時間：' + elapsed + '秒';
+      result.textContent =
+
+        'APIバージョン：' + data.version + '\n' +
+
+        '容器マスター：' + data.cylinderCount + '本\n' +
+
+        '担当者マスター：' + data.workerCount + '名\n' +
+
+        '移動履歴：' + data.historyCount + '件\n' +
+
+        '通信時間：' + elapsed + '秒';
+
+    } else {
+
+      if (data.requestId !== requestId) {
+
+        throw new Error(
+          '通信識別番号が一致しません'
+        );
+
+      }
+
+      if (
+        data.testOnly !== true ||
+        data.written !== false
+      ) {
+
+        throw new Error(
+          '模擬登録の応答が正しくありません'
+        );
+
+      }
+
+      result.textContent =
+
+        'APIバージョン：' + data.version + '\n' +
+
+        '送信：正常\n' +
+
+        '応答：正常\n' +
+
+        '識別番号照合：正常\n' +
+
+        '模擬登録：成功\n' +
+
+        '実データ書き込み：なし\n' +
+
+        '通信時間：' + elapsed + '秒';
+
+    }
+
+    status.textContent =
+      method + '通信成功';
+
+    status.style.color = '#4ade80';
 
   } catch (error) {
 
-    status.textContent = '通信失敗';
+    status.textContent =
+      method + '通信失敗';
+
     status.style.color = '#ff5555';
 
     result.textContent =
+
       error.name === 'AbortError'
+
       ? '通信タイムアウト（30秒）'
+
       : error.name + '：' + error.message;
 
   } finally {
 
     clearTimeout(timeout);
 
-    button.disabled = false;
+    busy = false;
+
+    getButton.disabled = false;
+
+    postButton.disabled = false;
 
   }
 
 }
+
+</script>
+
+</body>
+</html>
 
 </script>
 
