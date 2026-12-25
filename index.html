@@ -138,7 +138,7 @@ button:disabled {
 </div>
 
 <div id="version">
-Scanner Test Ver.0.2
+Scanner Test Ver.0.3
 </div>
 
 </main>
@@ -148,6 +148,8 @@ let scanner = null;
 let busy = false;
 
 const $ = id => document.getElementById(id);
+
+const CONFIRM_TIME = 1000;
 
 async function startScan() {
 
@@ -167,6 +169,7 @@ async function startScan() {
 
   let accepted = false;
   let previousKey = '';
+  let previousTime = 0;
   let matchCount = 0;
 
   try {
@@ -195,8 +198,8 @@ async function startScan() {
 
             height: Math.floor(
               Math.min(
-                height * 0.35,
-                width * 0.30
+                height * 0.25,
+                width * 0.20
               )
             )
           };
@@ -214,12 +217,23 @@ async function startScan() {
 
         const key = format + '|' + text;
 
-        if (key === previousKey) {
+        const now = performance.now();
+
+        if (
+          key === previousKey &&
+          now - previousTime <= CONFIRM_TIME
+        ) {
+
           matchCount++;
+
         } else {
+
           previousKey = key;
           matchCount = 1;
+
         }
+
+        previousTime = now;
 
         if (matchCount < 2) {
 
@@ -227,6 +241,7 @@ async function startScan() {
             '認識確認中... 1/2';
 
           return;
+
         }
 
         accepted = true;
@@ -256,27 +271,40 @@ async function startScan() {
           scanner.clear();
           scanner = null;
 
+          busy = false;
+          $('start').disabled = false;
+
         } catch (error) {
 
           $('status').textContent =
-            '認識成功・カメラ停止エラー';
+            'カメラ停止エラー：ページを更新してください';
 
         } finally {
 
           $('guide').style.display = 'none';
 
-          busy = false;
-          $('start').disabled = false;
-
         }
+
       },
 
       function() {
 
         if (accepted) return;
 
-        previousKey = '';
-        matchCount = 0;
+        if (
+          matchCount > 0 &&
+          performance.now() - previousTime >
+          CONFIRM_TIME
+        ) {
+
+          previousKey = '';
+          previousTime = 0;
+          matchCount = 0;
+
+          $('status').textContent =
+            'コードを赤い線に合わせてください';
+
+        }
 
       }
 
@@ -287,8 +315,10 @@ async function startScan() {
       $('guide').style.display = 'block';
 
       if (matchCount === 0) {
+
         $('status').textContent =
           'コードを赤い線に合わせてください';
+
       }
 
     }
@@ -304,6 +334,7 @@ async function startScan() {
     $('start').disabled = false;
 
   }
+
 }
 </script>
 
