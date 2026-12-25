@@ -83,7 +83,7 @@ QR読み取り開始
 <div class="historyScroll"><table class="historyTable"><thead><tr><th>開始日</th><th>容器番号</th><th>開始区分</th><th>終了区分</th><th>終了日</th></tr></thead><tbody id="historyBody"></tbody></table></div>
 <div id="historyMessage"></div><button class="refresh" id="refreshButton" onclick="loadHistory()">履歴を更新</button>
 </section>
-<div id="version">統合テスト Ver.0.1 ｜ 本番書き込みなし</div>
+<div id="version">統合テスト Ver.0.2 ｜ 本番書き込みなし</div>
 </main>
 <section id="scannerView" hidden><div id="scannerPanel">
 <h2>ボンベ読み取り</h2>
@@ -213,8 +213,8 @@ function selectCandidate(item,button){
   document.querySelectorAll('.candidate').forEach(b=>b.classList.toggle('selected',b===button));
   $('confirm').hidden=false;$('confirm').disabled=false;$('confirm').textContent=item.id+' この容器で確定';
 }
-function showCandidates(raw,format){
-  clearCandidates();const items=findCandidates(raw,format);
+function showCandidates(items){
+  clearCandidates();
   if(!items.length){scanMessage('該当容器なし・再読み取りしてください','#ff5555');return}
   scanMessage(items.length===1?'現物と容器番号を確認してください':'候補 '+items.length+'本・正しい容器を選択してください');
   items.forEach(item=>{
@@ -243,20 +243,30 @@ async function startScan(){
   if(scanState!=='idle')return;
   scanState='starting';scanControls();clearCandidates();
   $('data').textContent='未読取';$('format').textContent='読取形式';$('guide').classList.remove('success');$('guide').style.display='none';scanMessage('カメラ起動中...');
-  let accepted=false,started;
+  let accepted=false,started,lastUnmatchedKey=null;
   try{
     scanner=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE,Html5QrcodeSupportedFormats.CODE_39],useBarCodeDetectorIfSupported:true,verbose:false});
     started=scanner.start({facingMode:'environment'},{fps:15,qrbox:(w,h)=>({width:Math.floor(w*.88),height:Math.floor(Math.min(h*.80,w*.30))})},async(text,result)=>{
       if(accepted||!['starting','running'].includes(scanState))return;
-      accepted=true;scanState='stopping';scanControls();
       const format=result?.result?.format?.formatName||'認識成功';
+      const key=format+'\n'+text;
+      if(key===lastUnmatchedKey)return;
+      const items=findCandidates(text,format);
+      // 該当容器のないコードではカメラを止めない。
+      if(!items.length){
+        lastUnmatchedKey=key;
+        $('data').textContent=text;$('format').textContent=format;
+        scanMessage('対象外コード・読み取り継続中');
+        return;
+      }
+      accepted=true;scanState='stopping';scanControls();
       $('data').textContent=text;$('format').textContent=format;scanMessage('読み取り成功・照合中','#4ade80');$('guide').classList.add('success');vibrate(150);
-      try{await started;await new Promise(r=>setTimeout(r,150));await releaseScanner();scanState='idle';showCandidates(text,format)}
+      try{await started;await new Promise(r=>setTimeout(r,150));await releaseScanner();scanState='idle';showCandidates(items)}
       catch(e){scanState='error';scanMessage('処理エラー：ページを更新してください','#ff5555')}
       finally{$('guide').style.display='none';scanControls()}
     },()=>{});
     await started;
-    if(!accepted){scanState='running';$('guide').style.display='block';scanMessage('コードを赤い線に合わせてください');scanControls()}
+    if(!accepted){scanState='running';$('guide').style.display='block';if(lastUnmatchedKey===null)scanMessage('コードを赤い線に合わせてください');scanControls()}
   }catch(e){
     try{await releaseScanner();scanState='idle';scanMessage('起動エラー：'+errorText(e),'#ff5555')}
     catch(err){scanState='error';scanMessage('カメラ停止失敗：ページを更新してください','#ff5555')}
