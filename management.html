@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="ja" translate="no">
+<head>
+<meta charset="UTF-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ボンベ管理</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:8px;background:#121212;color:white;font-family:sans-serif;overflow:hidden}
+main{max-width:500px;margin:auto;height:calc(100vh - 16px);height:calc(100dvh - 16px);display:flex;flex-direction:column;gap:clamp(8px,1.8dvh,18px)}
+h1{font-size:clamp(19px,3.2dvh,26px);text-align:center;margin:0}
+button,select{font-family:inherit;border-radius:12px;font-weight:bold;color:white;min-height:0}
+button{border:none;cursor:pointer}button:disabled{opacity:.5}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.tab{background:#333;height:clamp(34px,5.5dvh,44px);font-size:17px}.tab.selected{background:#2563eb}
+.workerBox{display:flex;align-items:center;gap:8px;background:#222;border:1px solid #444;border-radius:10px;padding:4px 10px}
+.workerBox label{font-size:15px;white-space:nowrap}
+#worker{flex:1;width:0;height:36px;border:none;background:#222;font-size:17px;color:#4ade80}
+#registerView{flex:1;min-height:0;display:flex;flex-direction:column;gap:clamp(8px,2dvh,20px)}
+.scan{background:#2563eb;flex:1.6;width:100%;font-size:clamp(20px,3.5dvh,28px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.scan svg{width:clamp(30px,6dvh,50px);height:clamp(30px,6dvh,50px)}
+.result{flex:1;min-height:0;background:#222;border:1px solid #555;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-align:center}
+#managementId{color:#4ade80;font-size:17px;font-weight:bold}#cylinderNumber{font-size:clamp(23px,4dvh,34px);font-weight:bold}#gasInfo{font-size:clamp(17px,2.8dvh,23px);font-weight:bold}
+.grid{flex:1.7;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:clamp(12px,2.5dvh,24px)}
+.kind{font-size:clamp(22px,3.8dvh,30px);border:3px solid transparent}
+.fill{background:#b45309}.back{background:#15803d}.car{background:#1d4ed8}.loan{background:#475569}
+.kind.active{border-color:white;box-shadow:0 0 8px #ffffff66}
+.save{background:#166534;width:100%;flex:.75;font-size:clamp(20px,3.5dvh,28px)}
+#message{color:#facc15;text-align:center;font-size:13px;min-height:18px;overflow-wrap:anywhere}
+#historyView{display:none;flex:1;min-height:0;flex-direction:column;gap:12px}
+#historyCount{text-align:right;font-size:14px;color:#aaa}
+.historyScroll{flex:1;min-height:0;overflow-y:auto;border:1px solid #444;border-radius:10px}
+.historyTable{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
+.historyTable th{position:sticky;top:0;z-index:1;background:#333;color:#ddd;font-size:12px;padding:14px 2px;white-space:nowrap}
+.historyTable td{padding:17px 2px;border-bottom:1px solid #444;text-align:center;overflow-wrap:anywhere}
+.historyTable th:nth-child(1),.historyTable th:nth-child(5){width:17%}
+.historyTable th:nth-child(2){width:30%}.historyTable th:nth-child(3),.historyTable th:nth-child(4){width:18%}
+.historyTable tbody tr:nth-child(even){background:#1c1c1c}.historyTable tr.unfinished{color:#ff5555}
+#historyMessage{text-align:center;color:#facc15;font-size:14px;overflow-wrap:anywhere}#historyMessage:empty{display:none}
+.refresh{background:#333;width:100%;padding:14px;font-size:17px}
+#version{color:#888;font-size:11px;text-align:center}
+#scannerView{position:fixed;inset:0;z-index:20;background:#121212;overflow-y:auto;padding:12px}
+#scannerView[hidden]{display:none}#scannerPanel{max-width:500px;margin:auto}
+#scannerPanel h2{text-align:center;margin:8px 0 12px}
+#scannerPanel button{width:100%;padding:16px;margin:8px 0;background:#2563eb;font-size:20px}
+#cameraBox{position:relative;width:100%;overflow:hidden;border-radius:12px}#reader{width:100%;overflow:hidden}
+#guide{display:none;position:absolute;top:50%;left:6%;width:88%;height:2px;background:#ff3333;pointer-events:none;z-index:10}
+#guide.success{background:#4ade80;height:3px}
+#scanStatus{text-align:center;color:#facc15;margin:15px 0;overflow-wrap:anywhere}
+#scanResult{text-align:center;background:#222;border:1px solid #555;border-radius:12px;padding:10px;overflow-wrap:anywhere}
+#format{font-size:14px;color:#aaa}#data{color:#ccc;margin:8px 0;white-space:pre-wrap}
+#scannerPanel .candidate{background:#222;border:2px solid #555;text-align:center}
+#scannerPanel .candidate.selected{border-color:#4ade80;background:#173322}
+.managementId{color:#4ade80;font-size:20px}.cylinderNumber{font-size:30px;margin:8px 0}.gasInfo{font-size:18px;color:#ddd}.matchInfo{font-size:14px;margin-top:8px}.exact{color:#4ade80}.warning{color:#facc15}
+#scannerPanel #confirm{background:#15803d}#scannerPanel #cancelScan{background:#333}
+#confirm[hidden],#rescan[hidden]{display:none}
+</style>
+</head>
+<body class="notranslate">
+<main>
+<h1 id="pageTitle">ボンベ移動登録</h1>
+<div class="tabs">
+<button class="tab selected" id="registerTab" onclick="showView(false)">移動登録</button>
+<button class="tab" id="historyTab" onclick="showView(true)">移動履歴</button>
+</div>
+<div class="workerBox" id="workerBox"><label for="worker">担当者：</label><select id="worker" disabled><option value="">読み込み中...</option></select></div>
+<section id="registerView">
+<button class="scan" id="scanButton" onclick="openCamera()" disabled>
+<svg viewBox="0 0 48 48" fill="none" stroke="white" stroke-width="3"><rect x="4" y="4" width="15" height="15"/><rect x="29" y="4" width="15" height="15"/><rect x="4" y="29" width="15" height="15"/><rect x="9" y="9" width="5" height="5" fill="white"/><rect x="34" y="9" width="5" height="5" fill="white"/><rect x="9" y="34" width="5" height="5" fill="white"/><path d="M29 26V35H36V44H44V28H37"/></svg>
+QR読み取り開始
+</button>
+<div class="result"><div id="managementId">未読取</div><div id="cylinderNumber">---</div><div id="gasInfo">容器情報</div></div>
+<div class="grid">
+<button class="kind fill" onclick="choose(this)">充填</button><button class="kind back" onclick="choose(this)">返却</button>
+<button class="kind car" onclick="choose(this)">車載</button><button class="kind loan" onclick="choose(this)">貸出</button>
+</div>
+<button class="save" id="saveButton" onclick="saveData()" disabled>登録</button>
+<div id="message">読み込み中...</div>
+</section>
+<section id="historyView">
+<div id="historyCount"></div>
+<div class="historyScroll"><table class="historyTable"><thead><tr><th>開始日</th><th>容器番号</th><th>開始区分</th><th>終了区分</th><th>終了日</th></tr></thead><tbody id="historyBody"></tbody></table></div>
+<div id="historyMessage"></div><button class="refresh" id="refreshButton" onclick="loadHistory()">履歴を更新</button>
+</section>
+<div id="version">ボンベ管理 Ver.1.0</div>
+</main>
+<section id="scannerView" hidden><div id="scannerPanel">
+<h2>ボンベ読み取り</h2>
+<button id="cancelScan" onclick="closeCamera()">管理画面に戻る</button>
+<div id="cameraBox"><div id="reader"></div><div id="guide"></div></div>
+<div id="scanStatus">カメラ起動中...</div>
+<div id="scanResult"><div id="format">読取形式</div><p id="data">未読取</p></div>
+<div id="candidates"></div>
+<button id="confirm" onclick="confirmCylinder()" hidden>この容器で確定</button>
+<button id="rescan" onclick="startScan()" hidden>再読み取り</button>
+</div></section>
+<script>
+const API_URL='https://script.google.com/macros/s/AKfycbz1vmqgVeT3B92uKN8lLrvF2YZ6egp_fKx7G7EAR4Hp9-bg6HrQSrC1SD1Yrhs8XLTk/exec';
+const API_VERSION='0.4';
+const $=id=>document.getElementById(id);
+const worker=$('worker');
+const storageKey='ELifeCylinderWorker';
+const pendingKey='ELifeCylinderPendingV1';
+let pending=null,storageError=false;
+const validKinds=['充填','返却','車載','貸出'];
+
+function readPending(){
+  const raw=localStorage.getItem(pendingKey);
+  if(raw===null)return null;
+  const item=JSON.parse(raw);
+  if(!item||typeof item!=='object'||!/^[-a-zA-Z0-9]{8,80}$/.test(item.requestId)
+    ||!/^(O-(0[1-9]|1[01])|A-0[1-6]|N-0[12])$/.test(item.cylinderId)
+    ||item.code!==item.cylinderId||!validKinds.includes(item.kind)
+    ||typeof item.worker!=='string'||!item.worker)
+    throw new Error('保存済み登録情報が不正です。管理者に確認してください');
+  return item;
+}
+
+function removePending(item){
+  if(readPending()?.requestId!==item.requestId)throw new Error('保存済み登録情報が変更されています');
+  localStorage.removeItem(pendingKey);
+  if(readPending()!==null)throw new Error('保存情報を解除できません');
+  pending=null;
+}
+
+function restorePending(){
+  if(!pending)return;
+  selectedCylinder=master.find(r=>r.id===pending.cylinderId)||null;
+  selectedKind=pending.kind;
+  worker.value=pending.worker;
+  $('managementId').textContent=pending.cylinderId;
+  $('cylinderNumber').textContent=selectedCylinder?selectedCylinder.symbol+' '+selectedCylinder.number:'登録内容の確認';
+  $('gasInfo').textContent=selectedCylinder?selectedCylinder.gas+' ｜ '+selectedCylinder.capacity+selectedCylinder.unit:'容器マスター未照合';
+  document.querySelectorAll('.kind').forEach(b=>b.classList.toggle('active',b.textContent.trim()===pending.kind));
+  message('前回の登録結果が未確認です。同じ登録番号で再確認してください','#facc15');
+}
+
+let master=[],ready=false,selectedCylinder=null,selectedKind='',saving=false,loading=false;
+let scanner=null,scanState='closed',candidate=null,historySequence=0;
+
+function message(text,color='#facc15'){ $('message').textContent=text; $('message').style.color=color; }
+function scanMessage(text,color='#facc15'){ $('scanStatus').textContent=text; $('scanStatus').style.color=color; }
+function vibrate(pattern){ try{if(navigator.vibrate)navigator.vibrate(pattern)}catch(e){} }
+
+// 登録だけは保存済みの同じ識別番号で送る。
+async function requestAPI(action,payload={},requestId=crypto.randomUUID()){
+  if(!['getManagementData','getHistory','registerMovement'].includes(action))throw new Error('未対応の操作');
+  const controller=new AbortController();
+  const url=new URL(API_URL);url.searchParams.set('_',String(Date.now()));
+  const timer=setTimeout(()=>controller.abort(),30000);
+  try{
+    const response=await fetch(url.toString(),{method:'POST',redirect:'follow',credentials:'omit',signal:controller.signal,headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({...payload,action,requestId})});
+    if(!response.ok)throw new Error('HTTP '+response.status);
+    const result=await response.json();
+    if(result.version!==API_VERSION)throw new Error('APIバージョン不一致');
+    if(result.requestId!==requestId)throw new Error('通信識別番号不一致');
+    if(action==='registerMovement')return result;
+    if(result.written!==false)throw new Error('書き込み状態が不正です');
+    if(result.success!==true)throw new Error(result.message||'API応答エラー');
+    return result;
+  }finally{clearTimeout(timer)}
+}
+
+function errorText(e){return e.name==='AbortError'?'通信タイムアウト（30秒）':e.message||String(e)}
+
+function updateControls(){
+  const locked=saving||loading||scanState!=='closed';
+  const editLocked=locked||!!pending||storageError;
+  $('scanButton').disabled=!ready||editLocked;
+  worker.disabled=!ready||editLocked;
+  document.querySelectorAll('.kind').forEach(b=>b.disabled=!ready||editLocked);
+  $('saveButton').disabled=!ready||locked||storageError||(!pending&&(!selectedCylinder||!selectedKind||!worker.value));
+  $('saveButton').textContent=saving?'登録中...':pending?'登録結果を再確認':'登録';
+  $('registerTab').disabled=locked; $('historyTab').disabled=locked;
+}
+
+function renderHistory(data){
+  if(!Array.isArray(data))throw new Error('履歴データの形式が不正です');
+  const rows=[...data].sort((a,b)=>a.sortTime-b.sortTime||a.rowOrder-b.rowOrder);
+  const body=$('historyBody');body.replaceChildren();
+  rows.forEach(item=>{
+    const tr=document.createElement('tr');
+    if(item.active===true)tr.classList.add('unfinished');
+    [item.startDate,item.cylinderNumber,item.startKind,item.endKind,item.endDate].forEach(v=>{
+      const td=document.createElement('td');td.textContent=v==null?'':String(v);tr.appendChild(td);
+    });body.appendChild(tr);
+  });
+  $('historyCount').textContent='履歴 '+rows.length+'件';
+  $('historyMessage').textContent=rows.length?'':'履歴がありません';
+}
+
+async function loadManagement(){
+  loading=true;updateControls();
+  try{
+    const data=await requestAPI('getManagementData');
+    if(!Array.isArray(data.cylinders)||!data.cylinders.length||!Array.isArray(data.workers)||!data.workers.length||!Array.isArray(data.history))throw new Error('管理データの形式が不正です');
+    const str=v=>String(v??'').trim();
+    const cylinders=data.cylinders.map(r=>({id:str(r['管理ID']),gas:str(r['ガス種類']),symbol:str(r['容器記号']),number:str(r['製造番号']),capacity:str(r['ガス容量']),unit:str(r['単位'])}));
+    if(cylinders.some(r=>!r.id||!r.symbol||!r.number)||new Set(cylinders.map(r=>r.id)).size!==cylinders.length)throw new Error('容器マスターの項目が不正です');
+    const workers=data.workers.map(r=>({id:str(r.id),name:str(r.name)}));
+    if(workers.some(r=>!r.id||!r.name)||new Set(workers.map(r=>r.id)).size!==workers.length)throw new Error('担当者マスターの項目が不正です');
+    master=cylinders;worker.replaceChildren(new Option('担当者を選択',''));
+    workers.forEach(r=>worker.add(new Option(r.name,r.id)));
+    try{const saved=localStorage.getItem(storageKey);if(workers.some(r=>r.id===saved))worker.value=saved}catch(e){}
+    renderHistory(data.history);ready=true;
+    try{
+      pending=readPending();
+      if(pending)restorePending();
+      else message('容器 '+master.length+'本・登録準備完了','#4ade80');
+    }catch(e){storageError=true;message('登録停止：'+errorText(e),'#ff5555')}
+  }catch(e){message('読み込み失敗：'+errorText(e)+'。ページを更新してください','#ff5555')}
+  finally{loading=false;updateControls()}
+}
+
+worker.addEventListener('change',()=>{
+  try{if(worker.value)localStorage.setItem(storageKey,worker.value);else localStorage.removeItem(storageKey)}catch(e){}
+  updateControls();
+});
+
+function showView(history){
+  if(saving||loading||scanState!=='closed')return;
+  $('registerView').style.display=history?'none':'flex';$('historyView').style.display=history?'flex':'none';$('workerBox').style.display=history?'none':'flex';
+  $('registerTab').classList.toggle('selected',!history);$('historyTab').classList.toggle('selected',history);
+  $('pageTitle').textContent=history?'ボンベ移動履歴':'ボンベ移動登録';
+  if(history)loadHistory();
+}
+
+async function loadHistory(){
+  const seq=++historySequence;$('refreshButton').disabled=true;$('historyMessage').textContent='履歴を読み込み中...';
+  try{const data=await requestAPI('getHistory');if(seq===historySequence)renderHistory(data.history)}
+  catch(e){if(seq===historySequence)$('historyMessage').textContent='履歴取得失敗：'+errorText(e)}
+  finally{if(seq===historySequence)$('refreshButton').disabled=false}
+}
+
+function choose(button){
+  if(!ready||saving||pending||storageError||scanState!=='closed')return;
+  document.querySelectorAll('.kind').forEach(b=>b.classList.toggle('active',b===button));
+  selectedKind=button.textContent.trim();updateControls();
+}
+
+function clearCylinder(){selectedCylinder=null;$('managementId').textContent='未読取';$('cylinderNumber').textContent='---';$('gasInfo').textContent='容器情報';updateControls()}
+
+// Scanner Ver.0.6 の照合ロジックを維持。
+function normalize(v){return String(v||'').normalize('NFKC').toUpperCase().replace(/\s+/g,'')}
+
+function editDistance(a,b){
+  const dp=Array.from({length:a.length+1},()=>Array(b.length+1).fill(0));
+  for(let i=0;i<=a.length;i++)dp[i][0]=i;for(let j=0;j<=b.length;j++)dp[0][j]=j;
+  for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+  return dp[a.length][b.length];
+}
+
+function getDistance(raw,item,format){
+  const target=normalize(item.symbol+item.number),source=normalize(raw),variants=[source];
+  if(format==='CODE_39'&&source.length>1)variants.push(source.slice(0,-1));
+  if(format==='QR_CODE'&&source.startsWith('Y')){
+    const body=source.slice(1);for(let diff=-2;diff<=2;diff++){const length=target.length+diff;if(length>0&&body.length>=length)variants.push(body.slice(0,length))}
+  }
+  return Math.min(...variants.map(v=>editDistance(v,target)));
+}
+
+function findCandidates(raw,format){return master.map(item=>({...item,distance:getDistance(raw,item,format)})).filter(item=>item.distance<=2).sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id))}
+
+function clearCandidates(){candidate=null;$('candidates').replaceChildren();$('confirm').hidden=true;$('confirm').disabled=true}
+
+function makeText(cls,value){const div=document.createElement('div');div.className=cls;div.textContent=value;return div}
+
+function selectCandidate(item,button){
+  if(scanState!=='idle')return;candidate=item;
+  document.querySelectorAll('.candidate').forEach(b=>b.classList.toggle('selected',b===button));
+  $('confirm').hidden=false;$('confirm').disabled=false;$('confirm').textContent=item.id+' この容器で確定';
+}
+
+function showCandidates(items){
+  clearCandidates();
+  if(!items.length){scanMessage('該当容器なし・再読み取りしてください','#ff5555');return}
+  scanMessage(items.length===1?'現物と容器番号を確認してください':'候補 '+items.length+'本・正しい容器を選択してください');
+  items.forEach(item=>{
+    const b=document.createElement('button');b.type='button';b.className='candidate';
+    b.append(makeText('managementId',item.id),makeText('cylinderNumber',item.symbol+' '+item.number),makeText('gasInfo',item.gas+' ｜ '+item.capacity+item.unit),makeText('matchInfo '+(item.distance===0?'exact':'warning'),item.distance===0?'容器番号一致候補':'誤差 '+item.distance+'文字・現物確認'));
+    b.addEventListener('click',()=>selectCandidate(item,b));$('candidates').appendChild(b);
+    if(items.length===1)selectCandidate(item,b);
+  });
+}
+
+function scanControls(){
+  const waiting=scanState==='starting'||scanState==='stopping'||scanState==='error';
+  $('cancelScan').disabled=waiting;
+  $('rescan').hidden=scanState!=='idle';
+  if(scanState!=='idle')$('confirm').disabled=true;
+}
+
+function openCamera(){
+  if(!ready||saving||pending||storageError||scanState!=='closed')return;
+  clearCylinder();scanState='idle';$('scannerView').hidden=false;updateControls();startScan();
+}
+
+async function releaseScanner(){
+  if(!scanner)return;
+  if(scanner.isScanning)await scanner.stop();
+  scanner.clear();scanner=null;
+}
+
+async function startScan(){
+  if(scanState!=='idle')return;
+  scanState='starting';scanControls();clearCandidates();
+  $('data').textContent='未読取';$('format').textContent='読取形式';$('guide').classList.remove('success');$('guide').style.display='none';scanMessage('カメラ起動中...');
+  let accepted=false,started,lastUnmatchedKey=null;
+  try{
+    scanner=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE,Html5QrcodeSupportedFormats.CODE_39],useBarCodeDetectorIfSupported:true,verbose:false});
+    started=scanner.start({facingMode:'environment'},{fps:15,qrbox:(w,h)=>({width:Math.floor(w*.88),height:Math.floor(Math.min(h*.80,w*.30))})},async(text,result)=>{
+      if(accepted||!['starting','running'].includes(scanState))return;
+      const format=result?.result?.format?.formatName||'認識成功';
+      const key=format+'\n'+text;
+      if(key===lastUnmatchedKey)return;
+      const items=findCandidates(text,format);
+      // 該当容器のないコードではカメラを止めない。
+      if(!items.length){
+        lastUnmatchedKey=key;
+        $('data').textContent=text;$('format').textContent=format;
+        scanMessage('対象外コード・読み取り継続中');
+        return;
+      }
+      accepted=true;scanState='stopping';scanControls();
+      $('data').textContent=text;$('format').textContent=format;scanMessage('読み取り成功・照合中','#4ade80');$('guide').classList.add('success');vibrate(150);
+      try{await started;await new Promise(r=>setTimeout(r,150));await releaseScanner();scanState='idle';showCandidates(items)}
+      catch(e){scanState='error';scanMessage('処理エラー：ページを更新してください','#ff5555')}
+      finally{$('guide').style.display='none';scanControls()}
+    },()=>{});
+    await started;
+    if(!accepted){scanState='running';$('guide').style.display='block';if(lastUnmatchedKey===null)scanMessage('コードを赤い線に合わせてください');scanControls()}
+  }catch(e){
+    try{await releaseScanner();scanState='idle';scanMessage('起動エラー：'+errorText(e),'#ff5555')}
+    catch(err){scanState='error';scanMessage('カメラ停止失敗：ページを更新してください','#ff5555')}
+    $('guide').style.display='none';scanControls();
+  }
+}
+
+async function closeCamera(){
+  if(!['idle','running'].includes(scanState))return;
+  scanState='stopping';scanControls();
+  try{await releaseScanner();clearCandidates();scanState='closed';$('scannerView').hidden=true;updateControls()}
+  catch(e){scanState='error';scanMessage('カメラ停止失敗：ページを更新してください','#ff5555');scanControls()}
+}
+
+function confirmCylinder(){
+  if(scanState!=='idle'||!candidate)return;
+  if(pending||storageError){closeCamera();return}
+  selectedCylinder=candidate;$('managementId').textContent=candidate.id;$('cylinderNumber').textContent=candidate.symbol+' '+candidate.number;$('gasInfo').textContent=candidate.gas+' ｜ '+candidate.capacity+candidate.unit;
+  clearCandidates();scanState='closed';$('scannerView').hidden=true;message('容器照合完了','#4ade80');vibrate(100);updateControls();
+}
+
+async function saveData(){
+  if(!ready||saving||storageError||scanState!=='closed')return;
+  if(!pending&&(!selectedCylinder||!selectedKind||!worker.value))return;
+  saving=true;updateControls();
+  let firstAttempt=false;
+  try{
+    // 端末内の複数タブが同時に新規登録番号を発行しないようにする。
+    if(!navigator.locks||typeof navigator.locks.request!=='function'){
+      throw new Error('安全な登録に対応していません。最新版のChromeで開いてください');
+    }
+    await navigator.locks.request(pendingKey,{ifAvailable:true},async lock=>{
+      if(!lock)throw new Error('別の画面で登録中です');
+      let saved=readPending();
+      if(saved){
+        const previouslyShown=pending?.requestId===saved.requestId;
+        pending=saved;
+        restorePending();
+        if(!previouslyShown){message('前回の登録内容を確認してから再確認を押してください');return}
+      }else if(pending){
+        // 他のタブで処理済みかもしれない。新しい番号は絶対に発行しない。
+        throw new Error('登録状態が変更されました。ページを更新してください');
+      }else{
+        const cylinderId=selectedCylinder.id;
+        const item={requestId:crypto.randomUUID(),cylinderId,code:cylinderId,kind:selectedKind,worker:worker.value};
+        localStorage.setItem(pendingKey,JSON.stringify(item));
+        saved=readPending();
+        if(!saved||JSON.stringify(saved)!==JSON.stringify(item))throw new Error('登録情報を安全に保存できません');
+        pending=saved;
+        firstAttempt=true;
+      }
+      updateControls();
+      message(firstAttempt?'登録中...':'前回の登録結果を確認中...');
+      const result=await requestAPI('registerMovement',pending,pending.requestId);
+      if(result.success===true&&result.registered===true&&
+        ((result.alreadyRegistered===true&&result.written===false)||
+         (result.alreadyRegistered===false&&result.written===true))){
+        const kind=pending.kind;
+        removePending(pending);
+        selectedKind='';
+        document.querySelectorAll('.kind').forEach(b=>b.classList.remove('active'));
+        clearCylinder();
+        message(kind+'登録完了','#4ade80');
+        vibrate([100,70,100]);
+      }else if(firstAttempt&&result.success===false&&result.written===false&&result.registrationUncertain===false){
+        removePending(pending);
+        message('登録できません：'+(result.message||'入力内容を確認してください'),'#ff5555');
+      }else{
+        // 以前の送信も含めて書き込まれたか確認できるまで保持。
+        throw new Error(result.message||'登録結果を確認できません');
+      }
+    });
+  }catch(e){
+    try{
+      const saved=readPending();
+      if(saved){pending=saved;restorePending()}
+    }catch(err){storageError=true}
+    message(storageError?'登録停止：保存情報を管理者に確認してください':pending?'登録結果未確認：'+errorText(e)+'。再確認してください':'登録できません：'+errorText(e),'#ff5555');
+  }finally{saving=false;updateControls()}
+}
+
+window.addEventListener('storage',event=>{
+  if(event.key!==pendingKey||!ready||saving)return;
+  try{
+    const saved=readPending();
+    if(saved){pending=saved;restorePending()}
+    else if(pending){
+      pending=null;selectedKind='';
+      document.querySelectorAll('.kind').forEach(b=>b.classList.remove('active'));
+      clearCylinder();message('別の画面で登録処理が終了しました。履歴を確認してください','#facc15');
+    }
+  }catch(e){storageError=true;message('登録停止：'+errorText(e),'#ff5555')}
+  updateControls();
+});
+
+loadManagement();
+</script>
+</body>
+</html>
