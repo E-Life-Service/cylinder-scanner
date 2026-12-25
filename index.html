@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ja" translate="no">
 <head>
@@ -9,6 +10,7 @@
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
 <style>
+
 * {
   box-sizing: border-box;
 }
@@ -75,30 +77,11 @@ button:disabled {
   height: 3px;
 }
 
-#result {
-  background: #222;
-  border: 1px solid #555;
-  border-radius: 12px;
-  padding: 20px;
-  margin-top: 16px;
+#masterStatus {
   text-align: center;
-  overflow-wrap: anywhere;
-}
-
-#result.success {
-  border: 2px solid #4ade80;
-}
-
-#format {
+  font-size: 14px;
   color: #aaa;
-  font-size: 16px;
-}
-
-#data {
-  color: #4ade80;
-  font-size: 24px;
-  font-weight: bold;
-  white-space: pre-wrap;
+  margin: 8px 0;
 }
 
 #status {
@@ -107,22 +90,106 @@ button:disabled {
   margin: 15px 0;
 }
 
+#result {
+  background: #222;
+  border: 1px solid #555;
+  border-radius: 12px;
+  padding: 16px;
+  margin-top: 16px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+#format {
+  color: #aaa;
+  font-size: 14px;
+}
+
+#data {
+  color: #ccc;
+  font-size: 18px;
+  white-space: pre-wrap;
+}
+
+#candidates {
+  margin-top: 15px;
+}
+
+.candidate {
+  display: block;
+  width: 100%;
+  background: #222;
+  color: white;
+  border: 2px solid #555;
+  border-radius: 12px;
+  padding: 16px;
+  margin: 10px 0;
+  text-align: center;
+}
+
+.candidate.selected {
+  border-color: #4ade80;
+  background: #173322;
+}
+
+.managementId {
+  color: #4ade80;
+  font-size: 20px;
+}
+
+.cylinderNumber {
+  font-size: 30px;
+  font-weight: bold;
+  margin: 8px 0;
+}
+
+.gasInfo {
+  font-size: 18px;
+  color: #ddd;
+}
+
+.matchInfo {
+  font-size: 14px;
+  margin-top: 8px;
+}
+
+.exact {
+  color: #4ade80;
+}
+
+.warning {
+  color: #facc15;
+}
+
+#confirm {
+  background: #15803d;
+  display: none;
+}
+
 #version {
   text-align: center;
   color: #888;
   font-size: 12px;
-  margin-top: 10px;
+  margin-top: 15px;
 }
+
 </style>
 </head>
 
 <body class="notranslate">
+
 <main>
 
 <h2>ボンベ読取テスト</h2>
 
-<button id="start" onclick="startScan()">
-読み取り開始
+<div id="masterStatus">
+  容器マスター取得中...
+</div>
+
+<button id="start"
+        onclick="startScan()"
+        disabled>
+  読み取り開始
 </button>
 
 <div id="cameraBox">
@@ -130,39 +197,473 @@ button:disabled {
   <div id="guide"></div>
 </div>
 
-<div id="status">読み取り待機中</div>
+<div id="status">
+  読み取り待機中
+</div>
 
 <div id="result">
   <div id="format">読取形式</div>
   <p id="data">未読取</p>
 </div>
 
+<div id="candidates"></div>
+
+<button id="confirm"
+        onclick="confirmCylinder()">
+  この容器で確定
+</button>
+
 <div id="version">
-Scanner Test Ver.0.4
+  Scanner Test Ver.0.5
 </div>
 
 </main>
 
 <script>
+
+const API_URL =
+  'https://script.google.com/macros/s/AKfycbwFJjbW1c3VCnfBiBJLqW_mEA2liz97GJl2MCzCNrxAbKFPZl3CxnzdqLz7q1qSMC5r/exec?api=cylinders';
+
+const $ = id =>
+  document.getElementById(id);
+
 let scanner = null;
 let busy = false;
+let master = [];
+let selectedCylinder = null;
 
-const $ = id => document.getElementById(id);
+
+async function loadMaster() {
+
+  try {
+
+    const response = await fetch(
+      API_URL,
+      {
+        method: 'GET',
+        cache: 'no-store',
+        redirect: 'follow'
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        'HTTP ' + response.status
+      );
+    }
+
+    const data = await response.json();
+
+    if (
+      !Array.isArray(data) ||
+      data.length === 0
+    ) {
+      throw new Error(
+        '容器マスターが空です'
+      );
+    }
+
+    if (data.some(item =>
+      !item.id ||
+      !item.symbol ||
+      !item.number
+    )) {
+      throw new Error(
+        '容器マスターの項目が不正です'
+      );
+    }
+
+    master = data;
+
+    $('masterStatus').textContent =
+      '容器マスター：' +
+      master.length + '本';
+
+    $('masterStatus').style.color =
+      '#4ade80';
+
+    $('start').disabled = false;
+
+  } catch (error) {
+
+    $('masterStatus').textContent =
+      'マスター取得失敗：' +
+      error.message;
+
+    $('masterStatus').style.color =
+      '#ff5555';
+
+    $('status').textContent =
+      'ページを更新してください';
+
+    $('start').disabled = true;
+
+  }
+
+}
+
+
+function normalize(value) {
+
+  return String(value || '')
+    .normalize('NFKC')
+    .toUpperCase()
+    .replace(/\s+/g, '');
+
+}
+
+
+function editDistance(a, b) {
+
+  const dp = Array.from(
+    { length: a.length + 1 },
+    () => Array(b.length + 1).fill(0)
+  );
+
+  for (let i = 0; i <= a.length; i++) {
+    dp[i][0] = i;
+  }
+
+  for (let j = 0; j <= b.length; j++) {
+    dp[0][j] = j;
+  }
+
+  for (let i = 1; i <= a.length; i++) {
+
+    for (let j = 1; j <= b.length; j++) {
+
+      const cost =
+        a[i - 1] === b[j - 1]
+          ? 0
+          : 1;
+
+      dp[i][j] = Math.min(
+
+        dp[i - 1][j] + 1,
+
+        dp[i][j - 1] + 1,
+
+        dp[i - 1][j - 1] + cost
+
+      );
+
+    }
+
+  }
+
+  return dp[a.length][b.length];
+
+}
+
+
+function getDistance(raw, item, format) {
+
+  const target = normalize(
+    item.symbol + item.number
+  );
+
+  const source = normalize(raw);
+
+  const variants = [source];
+
+  if (format === 'CODE_39') {
+
+    // 末尾の付加文字1文字を除いた
+    // パターンも照合対象にする
+
+    if (source.length > 1) {
+
+      variants.push(
+        source.slice(0, -1)
+      );
+
+    }
+
+  }
+
+  if (
+    format === 'QR_CODE' &&
+    source.startsWith('Y')
+  ) {
+
+    // 既存QRの先頭Yに続く
+    // 容器番号部分を照合する
+
+    const body = source.slice(1);
+
+    for (let diff = -2; diff <= 2; diff++) {
+
+      const length = target.length + diff;
+
+      if (
+        length > 0 &&
+        body.length >= length
+      ) {
+
+        variants.push(
+          body.slice(0, length)
+        );
+
+      }
+
+    }
+
+  }
+
+  return Math.min(
+
+    ...variants.map(value =>
+      editDistance(value, target)
+    )
+
+  );
+
+}
+
+
+function findCandidates(raw, format) {
+
+  return master
+    .map(item => ({
+
+      ...item,
+
+      distance: getDistance(
+        raw,
+        item,
+        format
+      )
+
+    }))
+
+    .filter(item =>
+      item.distance <= 2
+    )
+
+    .sort((a, b) =>
+
+      a.distance - b.distance ||
+
+      a.id.localeCompare(b.id)
+
+    );
+
+}
+
+
+function clearSelection() {
+
+  selectedCylinder = null;
+
+  $('candidates').replaceChildren();
+
+  $('confirm').style.display = 'none';
+
+  $('confirm').disabled = true;
+
+}
+
+
+function makeText(className, value) {
+
+  const div =
+    document.createElement('div');
+
+  div.className = className;
+
+  div.textContent = value;
+
+  return div;
+
+}
+
+
+function showCandidates(raw, format) {
+
+  clearSelection();
+
+  const candidates =
+    findCandidates(raw, format);
+
+  if (candidates.length === 0) {
+
+    $('status').textContent =
+      '該当容器なし・再読み取りしてください';
+
+    $('status').style.color =
+      '#ff5555';
+
+    return;
+
+  }
+
+  if (candidates.length === 1) {
+
+    $('status').textContent =
+      '現物と容器番号を確認してください';
+
+  } else {
+
+    $('status').textContent =
+      '候補 ' + candidates.length +
+      '本・正しい容器を選択してください';
+
+  }
+
+  $('status').style.color =
+    '#facc15';
+
+  candidates.forEach(item => {
+
+    const button =
+      document.createElement('button');
+
+    button.type = 'button';
+
+    button.className = 'candidate';
+
+    button.appendChild(
+
+      makeText(
+        'managementId',
+        item.id
+      )
+
+    );
+
+    button.appendChild(
+
+      makeText(
+        'cylinderNumber',
+        item.symbol + ' ' + item.number
+      )
+
+    );
+
+    button.appendChild(
+
+      makeText(
+        'gasInfo',
+        item.gas + ' ｜ ' +
+        item.capacity + item.unit
+      )
+
+    );
+
+    button.appendChild(
+
+      makeText(
+
+        item.distance === 0
+          ? 'matchInfo exact'
+          : 'matchInfo warning',
+
+        item.distance === 0
+          ? '容器番号一致候補'
+          : '誤差 ' + item.distance +
+            '文字・現物確認'
+
+      )
+
+    );
+
+    button.addEventListener(
+      'click',
+      () => selectCylinder(item, button)
+    );
+
+    $('candidates').appendChild(button);
+
+    if (candidates.length === 1) {
+
+      selectCylinder(item, button);
+
+    }
+
+  });
+
+}
+
+
+function selectCylinder(item, button) {
+
+  selectedCylinder = item;
+
+  document
+    .querySelectorAll('.candidate')
+    .forEach(element => {
+
+      element.classList.remove(
+        'selected'
+      );
+
+    });
+
+  button.classList.add('selected');
+
+  $('confirm').style.display = 'block';
+
+  $('confirm').disabled = busy;
+
+  $('confirm').textContent =
+    item.id + ' この容器で確定';
+
+}
+
+
+function confirmCylinder() {
+
+  if (!selectedCylinder || busy) {
+    return;
+  }
+
+  $('status').textContent =
+    selectedCylinder.id + ' ｜ ' +
+    selectedCylinder.symbol + ' ' +
+    selectedCylinder.number +
+    ' 選択確定（テスト）';
+
+  $('status').style.color =
+    '#4ade80';
+
+  $('confirm').textContent =
+    '選択確定・登録なし';
+
+  $('confirm').disabled = true;
+
+  if (navigator.vibrate) {
+    navigator.vibrate(100);
+  }
+
+}
+
 
 async function startScan() {
 
-  if (busy) return;
+  if (busy || master.length === 0) {
+    return;
+  }
 
   busy = true;
 
-  $('start').disabled = true;
-  $('data').textContent = '未読取';
-  $('format').textContent = '読取形式';
-  $('status').textContent = 'カメラ起動中...';
-  $('status').style.color = '#facc15';
+  clearSelection();
 
-  $('result').classList.remove('success');
-  $('guide').classList.remove('success');
+  $('start').disabled = true;
+
+  $('data').textContent = '未読取';
+
+  $('format').textContent = '読取形式';
+
+  $('status').textContent =
+    'カメラ起動中...';
+
+  $('status').style.color =
+    '#facc15';
+
+  $('guide').classList.remove(
+    'success'
+  );
+
   $('guide').style.display = 'none';
 
   let accepted = false;
@@ -170,79 +671,121 @@ async function startScan() {
   try {
 
     scanner = new Html5Qrcode(
+
       'reader',
+
       {
+
         formatsToSupport: [
+
           Html5QrcodeSupportedFormats.QR_CODE,
+
           Html5QrcodeSupportedFormats.CODE_39
+
         ],
+
         useBarCodeDetectorIfSupported: true,
+
         verbose: false
+
       }
+
     );
 
     await scanner.start(
-      { facingMode: 'environment' },
+
       {
+        facingMode: 'environment'
+      },
+
+      {
+
         fps: 15,
 
         qrbox: function(width, height) {
 
           return {
-            width: Math.floor(width * 0.88),
+
+            width: Math.floor(
+              width * 0.88
+            ),
 
             height: Math.floor(
               Math.min(
-                height * 0.35,
+                height * 0.80,
                 width * 0.30
               )
             )
+
           };
 
         }
+
       },
 
       async function(text, result) {
 
-        if (accepted) return;
+        if (accepted) {
+          return;
+        }
 
         accepted = true;
 
+        const format =
+          result?.result?.format?.formatName ||
+          '認識成功';
+
         $('data').textContent = text;
 
-        $('format').textContent =
-          result?.result?.format?.formatName
-          || '認識成功';
+        $('format').textContent = format;
 
         $('status').textContent =
-          '読み取り成功';
+          '読み取り成功・照合中';
 
-        $('status').style.color = '#4ade80';
+        $('status').style.color =
+          '#4ade80';
 
-        $('result').classList.add('success');
-        $('guide').classList.add('success');
+        $('guide').classList.add(
+          'success'
+        );
 
         if (navigator.vibrate) {
+
           navigator.vibrate(150);
+
         }
 
         try {
 
+          await new Promise(
+            resolve =>
+              setTimeout(resolve, 150)
+          );
+
           await scanner.stop();
+
           scanner.clear();
+
           scanner = null;
 
           busy = false;
+
           $('start').disabled = false;
+
+          showCandidates(text, format);
 
         } catch (error) {
 
           $('status').textContent =
-            'カメラ停止エラー：ページを更新してください';
+            '処理エラー：ページを更新してください';
+
+          $('status').style.color =
+            '#ff5555';
 
         } finally {
 
-          $('guide').style.display = 'none';
+          $('guide').style.display =
+            'none';
 
         }
 
@@ -254,7 +797,8 @@ async function startScan() {
 
     if (!accepted) {
 
-      $('guide').style.display = 'block';
+      $('guide').style.display =
+        'block';
 
       $('status').textContent =
         'コードを赤い線に合わせてください';
@@ -266,12 +810,25 @@ async function startScan() {
     $('status').textContent =
       '起動エラー：' + String(error);
 
-    $('guide').style.display = 'none';
+    $('guide').style.display =
+      'none';
 
     busy = false;
+
     $('start').disabled = false;
 
   }
+
+}
+
+
+loadMaster();
+
+</script>
+
+</body>
+</html>
+
 
 }
 </script>
