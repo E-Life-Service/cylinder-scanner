@@ -33,12 +33,12 @@ h1 {
 
 button {
   width: 100%;
-  padding: 22px;
-  margin-bottom: 16px;
+  padding: 20px;
+  margin-bottom: 14px;
   border: none;
   border-radius: 12px;
   color: white;
-  font-size: 22px;
+  font-size: 21px;
   font-weight: bold;
   cursor: pointer;
 }
@@ -53,6 +53,10 @@ button {
 
 .data {
   background: #b45309;
+}
+
+.validate {
+  background: #475569;
 }
 
 button:disabled {
@@ -110,12 +114,18 @@ pre {
   管理データ取得
 </button>
 
+<button
+  class="validate"
+  onclick="testAPI('VALIDATE')">
+  登録API準備テスト
+</button>
+
 <div id="status">通信待機中</div>
 
 <pre id="result">未取得</pre>
 
 <div id="version">
-  API Test Ver.0.3
+  API Test Ver.0.4
 </div>
 
 </main>
@@ -125,7 +135,170 @@ pre {
 const API_URL =
   'https://script.google.com/macros/s/AKfycbz1vmqgVeT3B92uKN8lLrvF2YZ6egp_fKx7G7EAR4Hp9-bg6HrQSrC1SD1Yrhs8XLTk/exec';
 
+const API_VERSION = '0.4';
+
 let busy = false;
+
+
+async function requestAPI(
+  method,
+  action,
+  payload = {}
+) {
+
+  const url = new URL(API_URL);
+
+  url.searchParams.set(
+    '_',
+    Date.now().toString()
+  );
+
+  const controller =
+    new AbortController();
+
+  const timeout = setTimeout(
+    () => controller.abort(),
+    30000
+  );
+
+  const options = {
+
+    method: method,
+
+    redirect: 'follow',
+
+    credentials: 'omit',
+
+    signal: controller.signal
+
+  };
+
+  let requestId = '';
+
+  try {
+
+    if (method === 'GET') {
+
+      url.searchParams.set(
+        'api',
+        action
+      );
+
+    } else {
+
+      requestId = crypto.randomUUID();
+
+      options.headers = {
+
+        'Content-Type':
+          'text/plain;charset=UTF-8'
+
+      };
+
+      options.body = JSON.stringify({
+
+        ...payload,
+
+        action: action,
+
+        requestId: requestId
+
+      });
+
+    }
+
+    const response = await fetch(
+      url.toString(),
+      options
+    );
+
+    if (!response.ok) {
+
+      throw new Error(
+        'HTTPエラー：' + response.status
+      );
+
+    }
+
+    const data = await response.json();
+
+    if (data.version !== API_VERSION) {
+
+      throw new Error(
+        'APIバージョンが一致しません'
+      );
+
+    }
+
+    if (
+      method === 'POST' &&
+      data.requestId !== requestId
+    ) {
+
+      throw new Error(
+        '通信識別番号が一致しません'
+      );
+
+    }
+
+    return data;
+
+  } finally {
+
+    clearTimeout(timeout);
+
+  }
+
+}
+
+
+function requireSuccess(data) {
+
+  if (data.success !== true) {
+
+    throw new Error(
+      data.message ||
+      'API応答が正常ではありません'
+    );
+
+  }
+
+}
+
+
+function requireNoWrite(data) {
+
+  if (data.written !== false) {
+
+    throw new Error(
+      '書き込み状態が正しくありません'
+    );
+
+  }
+
+}
+
+
+function requireManagementData(data) {
+
+  requireSuccess(data);
+
+  requireNoWrite(data);
+
+  if (
+    !Array.isArray(data.cylinders) ||
+    !Array.isArray(data.workers) ||
+    !Array.isArray(data.history)
+  ) {
+
+    throw new Error(
+      '取得データの形式が正しくありません'
+    );
+
+  }
+
+}
+
 
 async function testAPI(mode) {
 
@@ -155,107 +328,309 @@ async function testAPI(mode) {
 
   const start = performance.now();
 
-  const controller = new AbortController();
-
-  const timeout = setTimeout(
-    () => controller.abort(),
-    30000
-  );
-
   try {
 
-    const url = new URL(API_URL);
-
-    url.searchParams.set(
-      '_',
-      Date.now().toString()
-    );
-
-    const options = {
-
-      method: mode === 'GET'
-        ? 'GET'
-        : 'POST',
-
-      redirect: 'follow',
-
-      credentials: 'omit',
-
-      signal: controller.signal
-
-    };
-
-    let requestId = '';
+    let lines = [];
 
     if (mode === 'GET') {
 
-      url.searchParams.set(
-        'api',
+      const data = await requestAPI(
+        'GET',
         'managementTest'
+      );
+
+      requireSuccess(data);
+
+      lines = [
+
+        'APIバージョン：' + data.version,
+
+        '容器マスター：' +
+          data.cylinderCount + '本',
+
+        '担当者マスター：' +
+          data.workerCount + '名',
+
+        '移動履歴：' +
+          data.historyCount + '件'
+
+      ];
+
+    } else if (mode === 'POST') {
+
+      const data = await requestAPI(
+        'POST',
+        'postTest'
+      );
+
+      requireSuccess(data);
+
+      requireNoWrite(data);
+
+      if (data.testOnly !== true) {
+
+        throw new Error(
+          '模擬登録の応答が正しくありません'
+        );
+
+      }
+
+      lines = [
+
+        'APIバージョン：' + data.version,
+
+        '送信：正常',
+
+        '応答：正常',
+
+        '識別番号照合：正常',
+
+        '模擬登録：成功',
+
+        '実データ書き込み：なし'
+
+      ];
+
+    } else if (mode === 'DATA') {
+
+      const data = await requestAPI(
+        'POST',
+        'getManagementData'
+      );
+
+      requireManagementData(data);
+
+      const activeCount =
+        data.history.filter(
+          item => item.active === true
+        ).length;
+
+      lines = [
+
+        'APIバージョン：' + data.version,
+
+        '容器マスター：' +
+          data.cylinders.length + '本',
+
+        '担当者マスター：' +
+          data.workers.length + '名',
+
+        '移動履歴：' +
+          data.history.length + '件',
+
+        '未終了履歴：' +
+          activeCount + '件',
+
+        '識別番号照合：正常',
+
+        '実データ書き込み：なし'
+
+      ];
+
+    } else if (mode === 'VALIDATE') {
+
+      result.textContent =
+        '管理データ取得中...';
+
+      const before = await requestAPI(
+        'POST',
+        'getManagementData'
+      );
+
+      requireManagementData(before);
+
+      if (
+        !before.cylinders.length ||
+        !before.workers.length
+      ) {
+
+        throw new Error(
+          'テスト用データがありません'
+        );
+
+      }
+
+      const cylinderId = String(
+        before.cylinders[0]['管理ID']
+      ).trim();
+
+      const worker =
+        before.workers[0].id;
+
+      const movement = {
+
+        cylinderId: cylinderId,
+
+        code: cylinderId,
+
+        kind: '車載',
+
+        worker: worker
+
+      };
+
+      lines = [
+
+        'APIバージョン：' +
+          before.version,
+
+        '管理データ取得：正常'
+
+      ];
+
+      result.textContent =
+        lines.join('\n') +
+        '\n登録データ照合中...';
+
+      const valid = await requestAPI(
+        'POST',
+        'validateMovement',
+        movement
+      );
+
+      requireSuccess(valid);
+
+      requireNoWrite(valid);
+
+      if (valid.testOnly !== true) {
+
+        throw new Error(
+          '登録照合の応答が正しくありません'
+        );
+
+      }
+
+      lines.push(
+        '正常な登録データ照合：正常'
+      );
+
+      result.textContent =
+        lines.join('\n') +
+        '\n不正データ確認中...';
+
+      const invalid = await requestAPI(
+        'POST',
+        'validateMovement',
+        {
+
+          ...movement,
+
+          cylinderId: 'INVALID',
+
+          code: 'INVALID'
+
+        }
+      );
+
+      requireNoWrite(invalid);
+
+      if (
+        invalid.success !== false ||
+        invalid.message !==
+          '容器管理IDが正しくありません'
+      ) {
+
+        throw new Error(
+          '不正な容器IDの拒否を確認できません'
+        );
+
+      }
+
+      lines.push(
+        '不正な容器IDの拒否：正常'
+      );
+
+      result.textContent =
+        lines.join('\n') +
+        '\n登録停止機能確認中...';
+
+      /*
+       * 無効な容器IDを送信することで、
+       * 万一登録機能が有効でも
+       * 実データに書き込まれないようにする。
+       */
+
+      const stopped = await requestAPI(
+        'POST',
+        'registerMovement',
+        {
+
+          ...movement,
+
+          cylinderId: 'INVALID',
+
+          code: 'INVALID'
+
+        }
+      );
+
+      requireNoWrite(stopped);
+
+      if (
+        stopped.success !== false ||
+        stopped.message !==
+          '現在は登録機能が無効です'
+      ) {
+
+        throw new Error(
+          '登録停止機能を確認できません'
+        );
+
+      }
+
+      lines.push(
+        '登録停止機能：正常'
+      );
+
+      result.textContent =
+        lines.join('\n') +
+        '\n履歴確認中...';
+
+      const after = await requestAPI(
+        'POST',
+        'getHistory'
+      );
+
+      requireSuccess(after);
+
+      requireNoWrite(after);
+
+      if (!Array.isArray(after.history)) {
+
+        throw new Error(
+          '履歴データの形式が正しくありません'
+        );
+
+      }
+
+      if (
+        JSON.stringify(before.history) !==
+        JSON.stringify(after.history)
+      ) {
+
+        throw new Error(
+          'テスト前後で移動履歴が変化しています'
+        );
+
+      }
+
+      lines.push(
+
+        '移動履歴：' +
+          after.history.length + '件',
+
+        '移動履歴の変更：なし',
+
+        '識別番号照合：正常',
+
+        '実データ書き込み：なし'
+
       );
 
     } else {
 
-      requestId = crypto.randomUUID();
-
-      options.headers = {
-
-        'Content-Type':
-          'text/plain;charset=UTF-8'
-
-      };
-
-      options.body = JSON.stringify({
-
-        action: mode === 'DATA'
-          ? 'getManagementData'
-          : 'postTest',
-
-        requestId: requestId
-
-      });
-
-    }
-
-    const response = await fetch(
-      url.toString(),
-      options
-    );
-
-    if (!response.ok) {
-
       throw new Error(
-        'HTTPエラー：' + response.status
-      );
-
-    }
-
-    const data = await response.json();
-
-    if (data.success !== true) {
-
-      throw new Error(
-        data.message ||
-        'API応答が正常ではありません'
-      );
-
-    }
-
-    if (data.version !== '0.3') {
-
-      throw new Error(
-        'APIバージョンが一致しません'
-      );
-
-    }
-
-    if (
-      mode !== 'GET' &&
-      data.requestId !== requestId
-    ) {
-
-      throw new Error(
-        '通信識別番号が一致しません'
+        '未対応のテストです'
       );
 
     }
@@ -264,108 +639,37 @@ async function testAPI(mode) {
       ((performance.now() - start) / 1000)
         .toFixed(2);
 
-    if (mode === 'GET') {
+    lines.push(
+      '通信時間：' + elapsed + '秒'
+    );
 
-      result.textContent =
+    result.textContent =
+      lines.join('\n');
 
-        'APIバージョン：' + data.version + '\n' +
+    const messages = {
 
-        '容器マスター：' + data.cylinderCount + '本\n' +
+      GET: 'GET通信成功',
 
-        '担当者マスター：' + data.workerCount + '名\n' +
+      POST: 'POST通信成功',
 
-        '移動履歴：' + data.historyCount + '件\n' +
+      DATA: '管理データ取得成功',
 
-        '通信時間：' + elapsed + '秒';
+      VALIDATE: '登録API準備テスト成功'
 
-    } else if (mode === 'POST') {
-
-      if (
-        data.testOnly !== true ||
-        data.written !== false
-      ) {
-
-        throw new Error(
-          '模擬登録の応答が正しくありません'
-        );
-
-      }
-
-      result.textContent =
-
-        'APIバージョン：' + data.version + '\n' +
-
-        '送信：正常\n' +
-
-        '応答：正常\n' +
-
-        '識別番号照合：正常\n' +
-
-        '模擬登録：成功\n' +
-
-        '実データ書き込み：なし\n' +
-
-        '通信時間：' + elapsed + '秒';
-
-    } else {
-
-      if (
-        !Array.isArray(data.cylinders) ||
-        !Array.isArray(data.workers) ||
-        !Array.isArray(data.history)
-      ) {
-
-        throw new Error(
-          '取得データの形式が正しくありません'
-        );
-
-      }
-
-      if (data.written !== false) {
-
-        throw new Error(
-          '書き込み状態が正しくありません'
-        );
-
-      }
-
-      const activeCount =
-        data.history.filter(
-          item => item.active === true
-        ).length;
-
-      result.textContent =
-
-        'APIバージョン：' + data.version + '\n' +
-
-        '容器マスター：' + data.cylinders.length + '本\n' +
-
-        '担当者マスター：' + data.workers.length + '名\n' +
-
-        '移動履歴：' + data.history.length + '件\n' +
-
-        '未終了履歴：' + activeCount + '件\n' +
-
-        '識別番号照合：正常\n' +
-
-        '実データ書き込み：なし\n' +
-
-        '通信時間：' + elapsed + '秒';
-
-    }
+    };
 
     status.textContent =
-      mode === 'DATA'
-        ? '管理データ取得成功'
-        : mode + '通信成功';
+      messages[mode];
 
     status.style.color = '#4ade80';
 
   } catch (error) {
 
-    status.textContent = '通信失敗';
+    status.textContent =
+      'テスト失敗';
 
-    status.style.color = '#ff5555';
+    status.style.color =
+      '#ff5555';
 
     result.textContent =
 
@@ -376,8 +680,6 @@ async function testAPI(mode) {
       : error.name + '：' + error.message;
 
   } finally {
-
-    clearTimeout(timeout);
 
     busy = false;
 
