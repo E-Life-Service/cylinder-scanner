@@ -10,6 +10,7 @@
 <link rel="manifest" href="./manifest.json">
 <meta name="theme-color" content="#121212">
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:8px;background:#121212;color:white;font-family:sans-serif;overflow:hidden}
@@ -50,6 +51,7 @@ button{border:none;cursor:pointer}button:disabled{opacity:.5}
 #scannerPanel h2{text-align:center;margin:8px 0 12px}
 #scannerPanel button{width:100%;padding:16px;margin:8px 0;background:#2563eb;font-size:20px}
 #cameraBox{position:relative;width:100%;overflow:hidden;border-radius:12px}#reader{width:100%;overflow:hidden}
+#reader .fullFrameVideo{display:block;width:100%;height:auto;max-height:65vh;object-fit:contain;background:#222}
 #guide{display:none;position:absolute;top:50%;left:6%;width:88%;height:2px;background:#ff3333;pointer-events:none;z-index:10}
 #guide.success{background:#4ade80;height:3px}
 #scanStatus{text-align:center;color:#facc15;margin:15px 0;overflow-wrap:anywhere}
@@ -88,7 +90,7 @@ QR読み取り開始
 <div class="historyScroll"><table class="historyTable"><thead><tr><th>開始日</th><th>容器番号</th><th>開始区分</th><th>終了区分</th><th>終了日</th></tr></thead><tbody id="historyBody"></tbody></table></div>
 <div id="historyMessage"></div><button class="refresh" id="refreshButton" onclick="loadHistory()">履歴を更新</button>
 </section>
-<div id="version">ボンベ管理 Ver.1.0</div>
+<div id="version">ボンベ管理 Ver.1.1</div>
 </main>
 <section id="scannerView" hidden><div id="scannerPanel">
 <h2>ボンベ読み取り</h2>
@@ -301,6 +303,89 @@ function openCamera(){
   clearCylinder();scanState='idle';$('scannerView').hidden=false;updateControls();startScan();
 }
 
+// iPhone: 実機で成功した読み取り検証 Ver.0.3 方式D。
+// iPhone/iPad/iPod (iPadのデスクトップ表示を含む) だけで使用。
+function useFullFrameScanner(){
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+}
+
+class FullFrameScanner {
+  constructor(){
+    this.isScanning=false;this.stream=null;this.timer=null;this.video=null;this.canvas=null;
+  }
+  async start(_camera,_config,onSuccess,_onMiss,onFatal){
+    try{
+      if(!window.ZXing)throw new Error('認識ライブラリ未読込');
+      this.video=document.createElement('video');
+      this.video.className='fullFrameVideo';
+      this.video.playsInline=true;this.video.muted=true;this.video.autoplay=true;
+      this.canvas=document.createElement('canvas');this.canvas.hidden=true;
+      const ctx=this.canvas.getContext('2d',{willReadFrequently:true});
+      if(!ctx)throw new Error('画像処理を開始できません');
+      const hints=new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.QR_CODE,ZXing.BarcodeFormat.CODE_39]);
+      hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
+      const reader=new ZXing.MultiFormatReader();
+      $('reader').replaceChildren(this.video,this.canvas);
+      this.stream=await navigator.mediaDevices.getUserMedia({
+        audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}
+      });
+      this.video.srcObject=this.stream;
+      await this.video.play();
+      this.isScanning=true;
+      const scan=()=>{
+        if(!this.isScanning||!['starting','running'].includes(scanState))return;
+        try{
+          const video=this.video,canvas=this.canvas;
+          if(video.readyState>=2&&video.videoWidth&&video.videoHeight){
+            // 検証版Dと同じ元画像サイズ。縮小・切り抜きせず輝度変換する。
+            const w=video.videoWidth,h=video.videoHeight;
+            if(canvas.width!==w)canvas.width=w;
+            if(canvas.height!==h)canvas.height=h;
+            ctx.drawImage(video,0,0,w,h);
+            const rgba=ctx.getImageData(0,0,w,h).data;
+            const gray=new Uint8ClampedArray(w*h);
+            for(let i=0,j=0;i<gray.length;i++,j+=4){
+              gray[i]=(306*rgba[j]+601*rgba[j+1]+117*rgba[j+2]+512)>>10;
+            }
+            let result;
+            try{
+              const source=new ZXing.RGBLuminanceSource(gray,w,h);
+              const bitmap=new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
+              result=reader.decode(bitmap,hints);
+            }catch(e){
+              if(!(e instanceof ZXing.NotFoundException || e instanceof ZXing.FormatException ||
+                   e instanceof ZXing.ChecksumException))throw e;
+            }
+            if(result){
+              const format=ZXing.BarcodeFormat[result.getBarcodeFormat()]||'形式不明';
+              // 既存の候補照合・確認コールバックへ同じ形式で渡す。
+              onSuccess(result.getText(),{result:{format:{formatName:format}}});
+            }
+          }
+          if(this.isScanning&&['starting','running'].includes(scanState)){
+            this.timer=setTimeout(scan,300);
+          }
+        }catch(e){
+          this.stop();onFatal(e);
+        }
+      };
+      this.timer=setTimeout(scan,0);
+    }catch(e){this.stop();throw e}
+  }
+  stop(){
+    this.isScanning=false;
+    if(this.timer!==null)clearTimeout(this.timer);
+    this.timer=null;
+    if(this.stream)this.stream.getTracks().forEach(track=>track.stop());
+    this.stream=null;
+    if(this.video){this.video.pause();this.video.srcObject=null}
+    return Promise.resolve();
+  }
+  clear(){$('reader').replaceChildren()}
+}
+
 async function releaseScanner(){
   if(!scanner)return;
   if(scanner.isScanning)await scanner.stop();
@@ -313,7 +398,8 @@ async function startScan(){
   $('data').textContent='未読取';$('format').textContent='読取形式';$('guide').classList.remove('success');$('guide').style.display='none';scanMessage('カメラ起動中...');
   let accepted=false,started,lastUnmatchedKey=null;
   try{
-    scanner=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE,Html5QrcodeSupportedFormats.CODE_39],useBarCodeDetectorIfSupported:true,verbose:false});
+    scanner=useFullFrameScanner()?new FullFrameScanner():
+      new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE,Html5QrcodeSupportedFormats.CODE_39],useBarCodeDetectorIfSupported:true,verbose:false});
     started=scanner.start({facingMode:'environment'},{fps:15,qrbox:(w,h)=>({width:Math.floor(w*.88),height:Math.floor(Math.min(h*.80,w*.30))})},async(text,result)=>{
       if(accepted||!['starting','running'].includes(scanState))return;
       const format=result?.result?.format?.formatName||'認識成功';
@@ -332,7 +418,13 @@ async function startScan(){
       try{await started;await new Promise(r=>setTimeout(r,150));await releaseScanner();scanState='idle';showCandidates(items)}
       catch(e){scanState='error';scanMessage('処理エラー：ページを更新してください','#ff5555')}
       finally{$('guide').style.display='none';scanControls()}
-    },()=>{});
+    },()=>{},async(e)=>{
+      if(!['starting','running'].includes(scanState))return;
+      scanState='stopping';scanControls();
+      try{await releaseScanner();scanState='idle';scanMessage('解析エラー：'+errorText(e),'#ff5555')}
+      catch(err){scanState='error';scanMessage('カメラ停止失敗：ページを更新してください','#ff5555')}
+      $('guide').style.display='none';scanControls();
+    });
     await started;
     if(!accepted){scanState='running';$('guide').style.display='block';if(lastUnmatchedKey===null)scanMessage('コードを赤い線に合わせてください');scanControls()}
   }catch(e){
@@ -426,7 +518,7 @@ window.addEventListener('storage',event=>{
       document.querySelectorAll('.kind').forEach(b=>b.classList.remove('active'));
       clearCylinder();message('別の画面で登録処理が終了しました。履歴を確認してください','#facc15');
     }
-  }catch(e){storageError=true;message('登録停止：'+errorText(e),'#ff5555')}
+  }catch(e){storageError=true;message('登録停止：保存情報を管理者に確認してください','#ff5555')}
   updateControls();
 });
 
