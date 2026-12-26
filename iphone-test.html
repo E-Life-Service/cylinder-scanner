@@ -1,0 +1,173 @@
+ <!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iPhone 読み取り検証</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 12px; background: #121212; color: white; font-family: sans-serif; }
+main { max-width: 500px; margin: auto; }
+h1 { font-size: 22px; text-align: center; }
+button { display: block; width: 100%; margin: 10px 0; padding: 16px; border: 0; border-radius: 10px; color: white; background: #2563eb; font-size: 18px; font-weight: bold; }
+button:disabled { opacity: .45; }
+#stop { background: #555; }
+#reader { width: 100%; overflow: hidden; background: #222; }
+#status { color: #4ade80; font-weight: bold; margin: 12px 0; }
+#info { font-size: 14px; color: #bbb; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #222; padding: 12px; border-radius: 8px; font-size: 16px; }
+</style>
+</head>
+<body>
+<main>
+<h1>iPhone 読み取り検証</h1>
+<p>診断のみ・本番データへの書き込みなし</p>
+<button id="a">A：現在の読取範囲</button>
+<button id="b">B：全画面読み取り</button>
+<button id="stop" disabled>停止</button>
+<div id="status">Aから開始してください</div>
+<div id="reader"></div>
+<p id="info"></p>
+<pre id="result">未読取</pre>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let scanner = null, busy = false, running = false;
+let mode = "", attempts = 0, decoded = new Set(), errorInfo = "";
+
+function controls() {
+  $("a").disabled = busy || running;
+  $("b").disabled = busy || running;
+  $("stop").disabled = busy || !running;
+}
+
+function info() {
+  const video = $("reader").querySelector("video");
+  const size = video && video.videoWidth
+    ? video.videoWidth + "×" + video.videoHeight
+    : "確認中";
+  $("info").textContent =
+    "方式：" + mode + " ／ カメラ：" + size +
+    " ／ 未検出：" + attempts + "回" +
+    " ／ ブラウザ標準認識API：" +
+    (typeof window.BarcodeDetector === "function" ? "あり" : "なし") +
+    (errorInfo ? " ／ " + errorInfo : "");
+}
+
+async function start(which) {
+  if (busy || running) return;
+  busy = true; controls();
+  mode = which;
+  attempts = 0;
+  decoded = new Set();
+  errorInfo = "";
+  $("result").textContent = "未読取";
+  $("status").textContent = which + "：カメラ起動中";
+  info();
+
+  try {
+    if (typeof Html5Qrcode !== "function") {
+      throw new Error("読み取りライブラリを読み込めません");
+    }
+
+    scanner = new Html5Qrcode("reader", {
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.QR_CODE,
+        Html5QrcodeSupportedFormats.CODE_39
+      ],
+      useBarCodeDetectorIfSupported: true,
+      verbose: false
+    });
+
+    const config = { fps: 15 };
+
+    if (which === "A") {
+      config.qrbox = (w, h) => ({
+        width: Math.floor(w * .88),
+        height: Math.floor(Math.min(h * .80, w * .30))
+      });
+    }
+
+    await scanner.start(
+      { facingMode: "environment" },
+      config,
+      (raw, result) => {
+        const format = result?.result?.format?.formatName || "形式不明";
+        const entry = format + "：" + String(raw);
+
+        if (decoded.has(entry)) return;
+
+        decoded.add(entry);
+
+        $("result").textContent =
+          Array.from(decoded).slice(-10).join("\n");
+
+        $("status").textContent = which + "：読み取り成功";
+        info();
+      },
+      () => {
+        attempts++;
+        if (attempts % 10 === 0) info();
+      }
+    );
+
+    running = true;
+
+    if (!decoded.size) {
+      $("status").textContent = which + "：コードを映してください";
+    }
+
+    info();
+
+  } catch (e) {
+    $("status").textContent =
+      "起動エラー：" + (e.message || String(e));
+
+    try {
+      if (scanner?.isScanning) await scanner.stop();
+      scanner?.clear();
+    } catch (_) {}
+
+    scanner = null;
+    running = false;
+
+  } finally {
+    busy = false;
+    controls();
+  }
+}
+
+async function stop() {
+  if (busy || !running) return;
+
+  busy = true;
+  controls();
+
+  try {
+    await scanner.stop();
+    scanner.clear();
+    scanner = null;
+    running = false;
+
+    $("status").textContent =
+      mode + "：停止・認識 " + decoded.size + "種類";
+
+  } catch (e) {
+    $("status").textContent =
+      "停止エラー：ページを更新してください";
+
+  } finally {
+    busy = false;
+    controls();
+  }
+}
+
+$("a").addEventListener("click", () => start("A"));
+$("b").addEventListener("click", () => start("B"));
+$("stop").addEventListener("click", stop);
+controls();
+</script>
+</body>
+</html>
