@@ -1,208 +1,307 @@
- <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>iPhone 読み取り検証</title>
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<title>iPhone 読み取り検証 Ver.0.3</title>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <style>
-* { box-sizing: border-box; }
-body { margin: 0; padding: 12px; background: #121212; color: white; font-family: sans-serif; }
-main { max-width: 500px; margin: auto; }
-h1 { font-size: 22px; text-align: center; }
-button { display: block; width: 100%; margin: 10px 0; padding: 16px; border: 0; border-radius: 10px; color: white; background: #2563eb; font-size: 18px; font-weight: bold; }
-button:disabled { opacity: .45; }
-#stop { background: #555; }
-#reader { width: 100%; overflow: hidden; background: #222; }
-#status { color: #4ade80; font-weight: bold; margin: 12px 0; }
-#info { font-size: 14px; color: #bbb; overflow-wrap: anywhere; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #222; padding: 12px; border-radius: 8px; font-size: 16px; }
+*{box-sizing:border-box}
+body{margin:0;padding:12px;background:#121212;color:white;font-family:sans-serif}
+main{max-width:500px;margin:auto}
+h1{font-size:22px;text-align:center}
+button{display:block;width:100%;margin:10px 0;padding:16px;border:0;border-radius:10px;color:white;background:#2563eb;font-size:18px;font-weight:bold}
+button:disabled{opacity:.45}
+#stop{background:#555}
+video{display:block;width:100%;height:auto;max-height:65vh;object-fit:contain;background:#222}
+video[hidden]{display:none}
+#status{color:#4ade80;font-weight:bold}
+#info,#selftest{color:#bbb;font-size:14px;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#222;padding:12px;border-radius:8px;font-size:16px}
 </style>
 </head>
 <body>
 <main>
-<h1>iPhone 読み取り検証 Ver.0.2</h1>
-<p>診断のみ・本番データへの書き込みなし</p>
-<button id="a">A：現在の読取範囲</button>
-<button id="b">B：全画面読み取り</button>
-<button id="c">C：高解像度・全画面読み取り</button>
+<h1>iPhone 読み取り検証 Ver.0.3</h1>
+<p>診断のみ・本番書き込みなし</p>
+<p id="selftest">認識エンジンを確認中</p>
+<button id="start" disabled>D：元画像で読み取り開始</button>
 <button id="stop" disabled>停止</button>
-<div id="status">Aから開始してください</div>
-<div id="reader"></div>
+<p id="status">準備中</p>
+<video id="video" playsinline muted autoplay hidden></video>
+<canvas id="canvas" hidden></canvas>
 <p id="info"></p>
 <pre id="result">未読取</pre>
 </main>
+
 <script>
 "use strict";
+
 const $ = id => document.getElementById(id);
-let scanner = null, busy = false, running = false;
-let mode = "", attempts = 0, decoded = new Set();
+const video = $("video");
+const canvas = $("canvas");
+const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
-function controls() {
-  $("a").disabled = busy || running;
-  $("b").disabled = busy || running;
-  $("c").disabled = busy || running;
-  $("stop").disabled = busy || !running;
+let stream = null, timer = null, active = false, ready = false;
+let token = 0, attempts = 0, decoded = new Set();
+let reader, hints;
+
+function decodeGray(gray, w, h) {
+  const source = new ZXing.RGBLuminanceSource(gray, w, h);
+  const bitmap = new ZXing.BinaryBitmap(
+    new ZXing.HybridBinarizer(source)
+  );
+  return reader.decode(bitmap, hints);
 }
 
-function info() {
-  const video = $("reader").querySelector("video");
-  const size = video && video.videoWidth
-    ? video.videoWidth + "×" + video.videoHeight
-    : "確認中";
+function selfTest() {
+  const qr = [
+    "111111100010101111111","100000100000101000001",
+    "101110101010001011101","101110100000101011101",
+    "101110100101101011101","100000100111001000001",
+    "111111101010101111111","000000001010000000000",
+    "111011111010111000100","101111010111000101101",
+    "101000100011001010011","000100011101110101011",
+    "011110101001001011101","000000001000001101000",
+    "111111101000100011010","100000101010001100100",
+    "101110101110101011111","101110100011010101010",
+    "101110101101011111001","100000101001110010111",
+    "111111101111011110001"
+  ];
 
-  const canvas = $("reader").querySelector("canvas");
-  const scanSize = canvas
-    ? canvas.width + "×" + canvas.height
-    : "確認中";
+  const scale = 6, qSize = (21 + 8) * scale;
+  const q = new Uint8ClampedArray(qSize * qSize).fill(255);
 
+  for (let y = 0; y < 21; y++) {
+    for (let x = 0; x < 21; x++) {
+      if (qr[y][x] !== "1") continue;
+
+      for (let dy = 0; dy < scale; dy++) {
+        const offset =
+          ((y + 4) * scale + dy) * qSize + (x + 4) * scale;
+
+        q.fill(0, offset, offset + scale);
+      }
+    }
+  }
+
+  const bars = "bSbsBsBsbibsbsBsBSbiBsbsBSbsbibsBsbsBSbibsbsBsBSbiBsbSbsbsBibsBSbsbsBiBsBSbsbsbibSbsBsBsb";
+
+  const row = Array(36).fill(255);
+
+  for (const ch of bars) {
+    const wide = ch === "B" || ch === "S";
+    const black = ch === "B" || ch === "b";
+    row.push(...Array(wide ? 9 : 3).fill(black ? 0 : 255));
+  }
+
+  row.push(...Array(36).fill(255));
+
+  const b = new Uint8ClampedArray(row.length * 120).fill(255);
+
+  for (let y = 12; y < 108; y++) {
+    b.set(row, y * row.length);
+  }
+
+  const qrResult = decodeGray(q, qSize, qSize).getText();
+  const barResult = decodeGray(b, row.length, 120).getText();
+
+  if (qrResult !== "TEST-QR-001" || barResult !== "TEST123") {
+    throw new Error("自己診断結果が一致しません");
+  }
+}
+
+function init() {
+  try {
+
+    if (!window.ZXing) throw new Error("認識ライブラリ未読込");
+    if (!ctx) throw new Error("画像処理を開始できません");
+
+    hints = new Map();
+
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+      ZXing.BarcodeFormat.QR_CODE,
+      ZXing.BarcodeFormat.CODE_39
+    ]);
+
+    hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+
+    reader = new ZXing.MultiFormatReader();
+
+    selfTest();
+
+    ready = true;
+    $("selftest").textContent = "自己診断：QR 正常 ／ CODE39 正常";
+    $("status").textContent = "Dから開始してください";
+    $("start").disabled = false;
+
+  } catch (e) {
+
+    $("selftest").textContent =
+      "自己診断エラー：" + (e.message || String(e));
+
+    $("status").textContent = "画面を更新してください";
+  }
+}
+
+function showInfo() {
   $("info").textContent =
-    "方式：" + mode + " ／ カメラ：" + size +
-    " ／ 解析画像：" + scanSize +
-    " ／ 未検出：" + attempts + "回" +
-    " ／ ブラウザ標準認識API：" +
-    (typeof window.BarcodeDetector === "function" ? "あり" : "なし");
+    "方式：D ／ カメラ：" + video.videoWidth + "×" + video.videoHeight +
+    " ／ 解析画像：" + canvas.width + "×" + canvas.height +
+    " ／ 未検出：" + attempts + "回";
 }
 
-async function start(which) {
-  if (busy || running) return;
+function stop(message = "停止") {
 
-  busy = true;
-  controls();
+  token++;
+  active = false;
 
-  mode = which;
-  attempts = 0;
-  decoded = new Set();
+  if (timer !== null) clearTimeout(timer);
 
-  $("result").textContent = "未読取";
-  $("status").textContent = which + "：カメラ起動中";
-  info();
+  timer = null;
+
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+  }
+
+  stream = null;
+  video.pause();
+  video.srcObject = null;
+  video.hidden = true;
+
+  $("start").disabled = !ready;
+  $("stop").disabled = true;
+  $("status").textContent = message;
+}
+
+function scan(myToken) {
+
+  if (!active || myToken !== token) return;
 
   try {
 
-    if (typeof Html5Qrcode !== "function") {
-      throw new Error("読み取りライブラリを読み込めません");
-    }
+    if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
 
-    scanner = new Html5Qrcode("reader", {
-      formatsToSupport: [
-        Html5QrcodeSupportedFormats.QR_CODE,
-        Html5QrcodeSupportedFormats.CODE_39
-      ],
-      useBarCodeDetectorIfSupported: true,
-      verbose: false
-    });
+      const w = video.videoWidth;
+      const h = video.videoHeight;
 
-    const config = { fps: 15 };
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
 
-    if (which === "C") {
-      config.videoConstraints = {
-        facingMode: { ideal: "environment" },
-        width: { ideal: 1920 },
-        height: { ideal: 1080 }
-      };
-    }
+      ctx.drawImage(video, 0, 0, w, h);
 
-    if (which === "A") {
-      config.qrbox = (w, h) => ({
-        width: Math.floor(w * .88),
-        height: Math.floor(Math.min(h * .80, w * .30))
-      });
-    }
+      const rgba = ctx.getImageData(0, 0, w, h).data;
+      const gray = new Uint8ClampedArray(w * h);
 
-    await scanner.start(
-      { facingMode: "environment" },
-      config,
+      for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
+        gray[i] = (
+          306 * rgba[j] +
+          601 * rgba[j + 1] +
+          117 * rgba[j + 2] +
+          512
+        ) >> 10;
+      }
 
-      (raw, result) => {
+      try {
+
+        const result = decodeGray(gray, w, h);
 
         const format =
-          result?.result?.format?.formatName || "形式不明";
+          ZXing.BarcodeFormat[result.getBarcodeFormat()] || "形式不明";
 
-        const entry = format + "：" + String(raw);
+        const item = format + "：" + result.getText();
 
-        if (decoded.has(entry)) return;
-
-        decoded.add(entry);
+        decoded.add(item);
 
         $("result").textContent =
           Array.from(decoded).slice(-10).join("\n");
 
-        $("status").textContent =
-          which + "：読み取り成功";
+        $("status").textContent = "D：読み取り成功";
 
-        info();
-      },
+      } catch (e) {
 
-      () => {
-        attempts++;
-        if (attempts % 10 === 0) info();
+        if (
+          e instanceof ZXing.NotFoundException ||
+          e instanceof ZXing.FormatException ||
+          e instanceof ZXing.ChecksumException
+        ) {
+          attempts++;
+        } else {
+          throw e;
+        }
       }
-    );
 
-    running = true;
-
-    if (!decoded.size) {
-      $("status").textContent =
-        which + "：コードを映してください";
+      showInfo();
     }
 
-    info();
+    timer = setTimeout(() => scan(myToken), 300);
 
   } catch (e) {
 
-    $("status").textContent =
-      "起動エラー：" + (e.message || String(e));
-
-    try {
-      if (scanner?.isScanning) await scanner.stop();
-      scanner?.clear();
-    } catch (_) {}
-
-    scanner = null;
-    running = false;
-
-  } finally {
-    busy = false;
-    controls();
+    stop("解析エラー：" + (e.message || String(e)));
   }
 }
 
-async function stop() {
+async function start() {
 
-  if (busy || !running) return;
+  if (!ready || active) return;
 
-  busy = true;
-  controls();
+  const myToken = ++token;
+
+  active = true;
+  attempts = 0;
+  decoded = new Set();
+
+  $("start").disabled = true;
+  $("stop").disabled = false;
+  $("result").textContent = "未読取";
+  $("status").textContent = "カメラ起動中";
+  $("info").textContent = "";
 
   try {
 
-    await scanner.stop();
-    scanner.clear();
-    scanner = null;
-    running = false;
+    const camera = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }
+    });
 
-    $("status").textContent =
-      mode + "：停止・認識 " + decoded.size + "種類";
+    if (myToken !== token) {
+      camera.getTracks().forEach(track => track.stop());
+      return;
+    }
+
+    stream = camera;
+    video.srcObject = stream;
+    video.hidden = false;
+
+    await video.play();
+
+    if (myToken !== token) return;
+
+    $("status").textContent = "D：コードを映してください";
+
+    scan(myToken);
 
   } catch (e) {
 
-    $("status").textContent =
-      "停止エラー：ページを更新してください";
-
-  } finally {
-    busy = false;
-    controls();
+    if (myToken === token) {
+      stop("起動エラー：" + (e.message || String(e)));
+    }
   }
 }
 
-$("a").addEventListener("click", () => start("A"));
-$("b").addEventListener("click", () => start("B"));
-$("c").addEventListener("click", () => start("C"));
-$("stop").addEventListener("click", stop);
+$("start").addEventListener("click", start);
+$("stop").addEventListener("click", () => stop());
+window.addEventListener("pagehide", () => stop());
 
-controls();
+init();
+
 </script>
 </body>
 </html>
+
 
