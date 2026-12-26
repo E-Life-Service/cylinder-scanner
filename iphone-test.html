@@ -21,10 +21,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #222; padding:
 </head>
 <body>
 <main>
-<h1>iPhone 読み取り検証</h1>
+<h1>iPhone 読み取り検証 Ver.0.2</h1>
 <p>診断のみ・本番データへの書き込みなし</p>
 <button id="a">A：現在の読取範囲</button>
 <button id="b">B：全画面読み取り</button>
+<button id="c">C：高解像度・全画面読み取り</button>
 <button id="stop" disabled>停止</button>
 <div id="status">Aから開始してください</div>
 <div id="reader"></div>
@@ -35,11 +36,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #222; padding:
 "use strict";
 const $ = id => document.getElementById(id);
 let scanner = null, busy = false, running = false;
-let mode = "", attempts = 0, decoded = new Set(), errorInfo = "";
+let mode = "", attempts = 0, decoded = new Set();
 
 function controls() {
   $("a").disabled = busy || running;
   $("b").disabled = busy || running;
+  $("c").disabled = busy || running;
   $("stop").disabled = busy || !running;
 }
 
@@ -48,26 +50,36 @@ function info() {
   const size = video && video.videoWidth
     ? video.videoWidth + "×" + video.videoHeight
     : "確認中";
+
+  const canvas = $("reader").querySelector("canvas");
+  const scanSize = canvas
+    ? canvas.width + "×" + canvas.height
+    : "確認中";
+
   $("info").textContent =
     "方式：" + mode + " ／ カメラ：" + size +
+    " ／ 解析画像：" + scanSize +
     " ／ 未検出：" + attempts + "回" +
     " ／ ブラウザ標準認識API：" +
-    (typeof window.BarcodeDetector === "function" ? "あり" : "なし") +
-    (errorInfo ? " ／ " + errorInfo : "");
+    (typeof window.BarcodeDetector === "function" ? "あり" : "なし");
 }
 
 async function start(which) {
   if (busy || running) return;
-  busy = true; controls();
+
+  busy = true;
+  controls();
+
   mode = which;
   attempts = 0;
   decoded = new Set();
-  errorInfo = "";
+
   $("result").textContent = "未読取";
   $("status").textContent = which + "：カメラ起動中";
   info();
 
   try {
+
     if (typeof Html5Qrcode !== "function") {
       throw new Error("読み取りライブラリを読み込めません");
     }
@@ -83,6 +95,14 @@ async function start(which) {
 
     const config = { fps: 15 };
 
+    if (which === "C") {
+      config.videoConstraints = {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      };
+    }
+
     if (which === "A") {
       config.qrbox = (w, h) => ({
         width: Math.floor(w * .88),
@@ -93,8 +113,12 @@ async function start(which) {
     await scanner.start(
       { facingMode: "environment" },
       config,
+
       (raw, result) => {
-        const format = result?.result?.format?.formatName || "形式不明";
+
+        const format =
+          result?.result?.format?.formatName || "形式不明";
+
         const entry = format + "：" + String(raw);
 
         if (decoded.has(entry)) return;
@@ -104,9 +128,12 @@ async function start(which) {
         $("result").textContent =
           Array.from(decoded).slice(-10).join("\n");
 
-        $("status").textContent = which + "：読み取り成功";
+        $("status").textContent =
+          which + "：読み取り成功";
+
         info();
       },
+
       () => {
         attempts++;
         if (attempts % 10 === 0) info();
@@ -116,12 +143,14 @@ async function start(which) {
     running = true;
 
     if (!decoded.size) {
-      $("status").textContent = which + "：コードを映してください";
+      $("status").textContent =
+        which + "：コードを映してください";
     }
 
     info();
 
   } catch (e) {
+
     $("status").textContent =
       "起動エラー：" + (e.message || String(e));
 
@@ -140,12 +169,14 @@ async function start(which) {
 }
 
 async function stop() {
+
   if (busy || !running) return;
 
   busy = true;
   controls();
 
   try {
+
     await scanner.stop();
     scanner.clear();
     scanner = null;
@@ -155,6 +186,7 @@ async function stop() {
       mode + "：停止・認識 " + decoded.size + "種類";
 
   } catch (e) {
+
     $("status").textContent =
       "停止エラー：ページを更新してください";
 
@@ -166,8 +198,11 @@ async function stop() {
 
 $("a").addEventListener("click", () => start("A"));
 $("b").addEventListener("click", () => start("B"));
+$("c").addEventListener("click", () => start("C"));
 $("stop").addEventListener("click", stop);
+
 controls();
 </script>
 </body>
 </html>
+
